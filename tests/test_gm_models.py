@@ -1,9 +1,9 @@
-"""The Gaussian-mixture churn kernel of ``experiments/gm/models.py``.
+"""The Gaussian-mixture churn kernel of ``src/specdiff/models/gaussian_mixture.py``.
 
 ``TestFrozenDrift`` pins the velocity-freezing hooks; ``TestLazyMirror`` checks
-that ``experiments/gm/lazy.py`` -- which re-implements the proposal and the
-prefetch policies by hand -- still costs what the eager sampler costs, the
-same z-test as ``experiments/gm/validate_lazy.py`` at fewer replicates.
+that ``src/specdiff/generate/lazy.py`` -- which re-implements the proposal and the
+prefetch policies by hand -- still costs what the eager sampler costs (a z-test on the mean number of
+target calls).
 """
 
 from __future__ import annotations
@@ -13,7 +13,9 @@ import math
 import numpy as np
 import pytest
 
-from experiments.gm import lazy, models
+from specdiff.generate import lazy
+
+from specdiff.models import gaussian_mixture as models
 from specdiff import DelayedDriftProposal, DraftTree, SpeculativeSampler, create_verifier
 
 

@@ -1,6 +1,6 @@
 """Build the specdiff docs into one self-contained HTML page.
 
-Converts the five markdown files into panes of a single document, rewrites the
+Converts the markdown files of the docs into panes of a single document, rewrites the
 inter-document links to in-page anchors, and turns ```mermaid fences into the
 <pre class="mermaid"> blocks the artifact runtime renders natively.
 """
@@ -14,7 +14,7 @@ import re
 
 import markdown
 
-ROOT = pathlib.Path("/Users/marcellobullo/research/specdiff")
+ROOT = pathlib.Path(__file__).resolve().parents[2]      # the repository root
 OUT = pathlib.Path(__file__).parent / "specdiff-docs.html"
 
 # slug -> (source path, nav title, who it is for)
@@ -25,6 +25,10 @@ DOCS = [
      "implementing a coupling"),
     ("models", ROOT / "docs/models.md", "Plugging in your model",
      "target, schedule, proposals, backends"),
+    ("rass", ROOT / "docs/rass.md", "RASS",
+     "the rank-aware coupling and its options"),
+    ("generation", ROOT / "docs/generation.md", "Generating samples",
+     "generation scripts, run configs, several GPUs"),
     ("architecture", ROOT / "docs/architecture.md", "Architecture",
      "how a round works, and why"),
     ("api-reference", ROOT / "docs/api-reference.md", "API reference",
@@ -40,6 +44,10 @@ FILE_TO_SLUG = {
     "docs/writing-a-verifier.md": "writing-a-verifier",
     "models.md": "models",
     "docs/models.md": "models",
+    "rass.md": "rass",
+    "docs/rass.md": "rass",
+    "generation.md": "generation",
+    "docs/generation.md": "generation",
     "architecture.md": "architecture",
     "docs/architecture.md": "architecture",
     "api-reference.md": "api-reference",

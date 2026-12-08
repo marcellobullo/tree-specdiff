@@ -3,13 +3,9 @@
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import (  # noqa: E402
     ConstantSchedule,
@@ -112,10 +108,10 @@ def test_budget_and_verification_budget_are_different_costs():
                 tree.verification_budget(evaluate_leaves=True)
                 - tree.verification_budget()
                 == K**L
-            ), "the leaf level is exactly K^L extra rows"
+            ), "the leaf level is exactly K^L extra nodes"
 
     # A chain is the case where the distinction collapses: every node but the
-    # last is a parent, so |I| == B and the leaf level is a single row.
+    # last is a parent, so |I| == B and the leaf level is a single node.
     chain = DraftTree.chain(9)
     assert chain.budget == chain.verification_budget() == 9
     assert chain.verification_budget(evaluate_leaves=True) == 10
@@ -351,7 +347,7 @@ if __name__ == "__main__":
     print(f"\n{len(fns)} passed")
 
 
-def test_verified_rows_report_the_actual_target_batch():
+def test_verified_nodes_report_the_actual_target_batch():
     """Leaf evaluation and exact-root reuse must be visible in each record."""
     target = LinearGaussianTarget(0.9)
     sampler = SpeculativeSampler(

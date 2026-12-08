@@ -256,7 +256,7 @@ an out-of-range `child_index`, and — the important one — `accepted=True` wit
 not the drafted child.
 
 The checks are identical on both samplers, so a rule the scalar sampler rejects is rejected
-under batching too, with the same message plus a row number.
+under batching too, with the same message plus a node number.
 
 ## Restricting the topology
 
@@ -277,7 +277,7 @@ draft tree has K=3. Use DraftTree.chain(L) for single-proposal rules.
 
 ## Vectorising for the batched sampler
 
-The default `verify_batch` implementation calls `verify` for each row, so a separate batched
+The default `verify_batch` implementation calls `verify` for each node, so a separate batched
 implementation is optional. Override it when per-node work benefits from vectorization. For
 the paper's rules, the scalar sweep over `lambda_k` becomes a `(batch,)` vector operation,
 while the `d`-dimensional projections and reconstructions become batched operations.
@@ -290,14 +290,41 @@ def verify_batch(self, request: BatchedVerifyRequest) -> BatchedVerifyResult:
 
 Two rules for an override:
 
-- **Stay row-independent.** Row `j` may depend only on `request.row(j)`. Coupling rows to each
+- **Keep the nodes independent.** Node `j` may depend only on `request.node(j)`. Coupling nodes to each
   other changes the joint law of the batch even if each marginal still looks right.
-- **`sigmas` is per row**, not scalar — rows belong to different steps. `ops.scale_rows` is the
+- **`sigmas` has one value per node**, not one scalar — the nodes belong to different steps. `ops.scale_states` is the
   portable way to broadcast it.
 
 Prove the override is an optimisation and not a behaviour change by running both paths and
-comparing; `tests/test_batched.py::test_vectorised_verify_batch_agrees_with_the_row_loop` shows
+comparing; `tests/test_batched.py::test_vectorised_verify_batch_agrees_with_the_node_loop` shows
 the pattern.
+
+### The one-transfer fast path
+
+`verify_batch` still decides one level at a time, with one transfer between
+the device and the host per level. A rule whose decision at a node depends only
+on that node's rank-1 coordinates can let `BatchedSpeculativeSampler` decide
+the whole tree after one transfer. It implements two more methods:
+
+```python
+def tree_uniforms(self, num_children: int):
+    """How many uniforms one node uses, or None if the rule needs the states."""
+    return 2
+
+def tree_decision(self, delta, s_hats, draws, tol):
+    """(k, None, 0.0) if child k is accepted, else (None, j, shift): the corrected
+    state is child j with its projection moved by shift."""
+```
+
+`s_hats` are the standardized projections of the children on the mean gap, and
+`draws` are the node's uniforms. The sampler computes the statistics of every
+internal node on the device, transfers them once, walks the tree on the host
+with `tree_decision`, and builds only the committed states. Each node uses
+only its own children and uniforms, so the law is that of the level loop; only
+the order of the random draws differs. The path applies with the PyTorch
+backend, `prefetch` `"nearest"` or `"none"`, and `keep_trajectories=False`;
+else the level loop runs.
+`rmc`, `d-grs` and `rass` implement it (`tests/test_tree_fast_path.py`).
 
 ## Registering a rule by name
 
@@ -313,8 +340,8 @@ rule = create_verifier("my-rule")          # addressable from a config file
 
 ## The paper's two algorithms
 
-`specdiff/verifiers/rmc.py` holds `ReflectionMaximalCoupling` (Algorithm 1) and
-`specdiff/verifiers/dgrs.py` holds `GreedyRejectionSampling` (Algorithm 2).
+`src/specdiff/verifiers/rmc.py` holds `ReflectionMaximalCoupling` (Algorithm 1) and
+`src/specdiff/verifiers/dgrs.py` holds `GreedyRejectionSampling` (Algorithm 2).
 
 **Algorithm 1 is implemented**, and is the worked reference for everything above: about
 fifteen lines, no framework import, and it runs under both samplers. Read it before writing
@@ -413,4 +440,4 @@ rule to the algorithm it claims to implement.
 - [ ] `max_children` set if the rule is single-proposal
 - [ ] `check_exactness` passes across a sweep of `delta` and `K`, with a fixed seed
 - [ ] a run with `check_contract=True` completes
-- [ ] any `verify_batch` override agrees with the row-wise loop
+- [ ] any `verify_batch` override agrees with the loop over the nodes

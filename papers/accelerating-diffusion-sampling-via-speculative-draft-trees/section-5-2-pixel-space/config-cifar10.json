@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "script": "edm",
+  "model": {"network": "edm/edm-cifar10-32x32-cond-vp.pkl"},
+  "schedule": {"num_steps": 100},
+  "method": {"match": "budget"},
+  "sampling": {"num_samples": 100, "seed": 0},
+  "conditioning": {"labels": "auto"},
+  "sampler": {"prefetch": "nearest", "evaluate_leaves": false}
+}

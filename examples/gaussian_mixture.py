@@ -16,12 +16,8 @@ Run: ``python examples/gaussian_mixture.py``
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import (  # noqa: E402
     BatchedSpeculativeSampler,
@@ -253,7 +249,7 @@ def main() -> None:
         ("rmc", DraftTree.chain(lookahead)),
         ("d-grs", DraftTree.chain(lookahead)),
         ("d-grs", tree),
-        ("paws", tree),
+        ("rass", tree),
     ):
         sampler = SpeculativeSampler(
             target=target,

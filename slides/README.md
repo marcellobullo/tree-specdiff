@@ -34,24 +34,6 @@ The standard Manim CLI also produces a continuous MP4:
 manim -qh slides/algorithm_one.py AlgorithmOneSpeculativeTree
 ```
 
-## Picard-iteration variant
-
-`algorithm_one_with_picard_iters.py` reuses the complete drafting sequence and
-then replaces verification/acceptance with three target-informed Picard updates.
-Each iteration batches all seven tree nodes through the target model, displays
-their corresponding `b^q` values, and squeezes the node/drift pairs into one
-fixed Picard update block while the schematic draft--target mismatch decreases.
-The tree remains fixed to emphasize state refinement rather than graph motion.
-During each squeeze, every tree node compresses and its label advances from
-Picard state `[j-1]` to `[j]`. Square brackets distinguish this refinement index
-from the unchanged parenthesized tree index, for example
-`y_{n+1}^{(1)[j]}`.
-
-```bash
-conda activate specdiff
-manim -qh slides/algorithm_one_with_picard_iters.py AlgorithmOneWithPicardIters
-```
-
 ## Storyboard
 
 1. Start at the last accepted state `Y_n`.
@@ -61,7 +43,7 @@ manim -qh slides/algorithm_one_with_picard_iters.py AlgorithmOneWithPicardIters
 4. Repeat mean -> Gaussian -> axis sample -> edge separately for every parent at
    the second depth; the delayed drift remains frozen across the tree.
 5. Move the tree left while temporarily narrowing its branch spacing, highlight
-   its internal nodes, and copy them into a three-row batch entering one tall
+   its internal nodes, and copy them into a three-node batch entering one tall
    target-model rectangle through a horizontal arrow.
 6. Emit three horizontally aligned `b^q` outputs through three identical arrows
    and place each inside its own
@@ -112,7 +94,7 @@ drafted child and a residual sample.
 - Paper: Algorithm 1 and Section 3.1, especially the three-phase description.
 - Paper: Figure 2 and the `K=2`, `L=2` draft-tree example.
 - Paper: Appendix C, "Proposal Construction and Root-Drift Prefetching."
-- Repository: `specdiff/sampler.py::_round`, whose three blocks mirror the animation.
-- Repository: `specdiff/sampler.py::_prefetch_nearest`, for the full-acceptance,
+- Repository: `src/specdiff/sampler.py::_round`, whose three blocks mirror the animation.
+- Repository: `src/specdiff/sampler.py::_prefetch_nearest`, for the full-acceptance,
   same-depth-nearest, and parent-fallback cases.
-- Repository: `specdiff/trees.py::DraftTree`, for layers, children, and internal nodes.
+- Repository: `src/specdiff/trees.py::DraftTree`, for layers, children, and internal nodes.

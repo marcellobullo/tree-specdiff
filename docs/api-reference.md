@@ -3,10 +3,11 @@
 This reference covers the public symbols exported by `specdiff`. Symbols follow the paper's
 notation; see the [notation table](../README.md#notation).
 
-- [Samplers](#samplers) · [Refinement callbacks](#refinement-callbacks) · [Results](#results) · [Draft trees](#draft-trees)
+- [Samplers](#samplers) · [Results](#results) · [Draft trees](#draft-trees)
 - [Models](#models) · [Proposals](#proposals) · [Proposals and batching](#proposals-and-batching)
 - [Verification](#verification) · [Contract types](#contract-types)
 - [Rank-1 coordinates](#rank-1-coordinates) · [Testing](#testing) · [Backends](#backends)
+- [Subpackages](#subpackages): `parallel`, `models`, `generate`, `metrics`, `timing`, `plotting`
 
 ---
 
@@ -24,9 +25,9 @@ SpeculativeSampler(
     *,
     num_steps: int,
     check_contract: bool = False,
+    prefetch: str = "nearest",
+    evaluate_leaves: bool = False,
     backend: Backend | None = None,
-    proposal_refinement_iters: int | None = None,
-    refinement_update_fn: RefinementUpdateFn | None = None,
 )
 ```
 
@@ -35,13 +36,11 @@ construction.
 
 - `num_steps` — the horizon `N`. Must be `>= 1`.
 - `check_contract` — wrap the rule in `CheckedVerifier`; recommended during development.
+- `prefetch` — which target evaluation the next round reuses: `"nearest"`, `"parent"` or
+  `"none"` (see [generation.md](generation.md#budgets-matching-leaves-and-prefetch)).
+- `evaluate_leaves` — evaluate the leaf level too, so that a fully accepted round carries an
+  exact drift under `"nearest"`.
 - `backend` — only needed for a framework `resolve_backend` does not know.
-- `proposal_refinement_iters` — maximum synchronous tree-refinement sweeps; `None` or `0` disables them.
-  Each round executes at most `min(J, tree.depth, num_steps - start_step)` sweeps;
-  round records store the actual `refinement_iters`.
-- `refinement_update_fn` — row-local refinement callback. Positive iterations default to
-  `picard_drift_update_fn`; `picard_update_fn` freezes the whole increment, retaining
-  the update used by earlier runs.
 
 ```python
 .sample(init, *, rng=None, on_round=None, record=True) -> SamplingResult
@@ -58,15 +57,13 @@ retaining them.
 BatchedSpeculativeSampler(
     target, proposal: ProposalTransition, schedule, tree, verifier,
     *, num_steps: int, check_contract: bool = False,
-    keep_trajectories: bool = False, backend: Backend | None = None,
-    proposal_refinement_iters: int | None = None, refinement_update_fn=None,
+    keep_trajectories: bool = False, prefetch: str = "nearest",
+    evaluate_leaves: bool = False, backend: Backend | None = None,
 )
 ```
 
 Runs the algorithm over `batch_size` independent trajectories. The tree must be
 **level-uniform**. Any `ProposalTransition` can be used without an adapter.
-The shared refinement sweep count is capped at the longest active lookahead;
-shorter active trees participate in those same sweeps.
 
 - `keep_trajectories` — retain the full `(batch, N+1, *shape)` history rather than terminal
   states only. Costs memory.
@@ -78,53 +75,6 @@ shorter active trees participate in those same sweeps.
 `init` has shape `(batch, *state_shape)`. Trajectories are independent but share an RNG stream,
 so a given trajectory is **not** bit-reproducible across different batch sizes. Its law is
 unaffected.
-
-### Refinement callbacks
-
-`RefinementRequest` contains the iteration, image indices, logical nodes, steps, parent
-states, current proposal means, sigmas, target, backend, the base `proposal`, and
-a mutable `history` dictionary shared only across sweeps within the current round. A callback must be row-local
-and returns exactly one `RefinementUpdate(increments=None, exact_target_means=None,
-drifts=None, base_proposal_means=None, broyden_factors=None)` with exactly one of `increments`, `drifts`,
-and `base_proposal_means` set. `increments` are added to
-the rebuilt parent; `drifts` are passed to `target.apply_drift` at the rebuilt parent.
-
-`picard_drift_update_fn` is the default for positive iteration counts. It returns
-`target.freeze_drift` of the target means together with those means as correctness-bearing
-exact target means, so the part of the mean the target does not freeze is evaluated at the
-rebuilt parent. `picard_update_fn`, the former default, returns the whole increment
-`m^q_s(x) - x` instead. Both have the same fixed point; the drift update removes the stale
-`(a - 1) x` term of the churn kernels. Neither is universally better: the whole
-increment can preserve cancellation with the network term. On a chain with matching
-inputs, `picard_update_fn` gives the reference ParaDiGMS refinement recurrence,
-while the full samplers differ. See [the reference comparison](refinement.md#relationship-to-paradigms-and-appendix-b)
-and [the cancellation example](refinement.md#cancellation-can-favor-the-whole-increment).
-
-`picard_jtx_update_fn` returns `base_proposal_means=p(old)` and
-`exact_target_means=q(old)`. Reconstruction evaluates the base proposal at each
-rebuilt parent and stores `q(old) + (p(new) - p(old))`, the JTX mean-error update.
-The proposal must be deterministic and row-local, with its map fixed for the
-whole round. The sampler passes it through `RefinementRequest.proposal`;
-manually constructed requests may omit it for the older callbacks. Supplying
-`base_proposal_means` requires `exact_target_means` and a base proposal.
-
-`picard_broyden_correction_update_fn(request, *, memory=2)` extends JTX with
-per-parent rank-one derivative corrections to `d=q-p`. Configure it using
-`functools.partial(picard_broyden_correction_update_fn, memory=1)`. The memory
-is the maximum number of rank-one factors retained per parent, not the sweep count.
-It must be a non-negative integer; zero gives exactly JTX. History belongs to the
-sampler's round, so the callback can be reused across samplers and repeated
-`sample()` calls. Each `(image, node, step)` has separate history; the first
-sweep records the initial state/error pair and gives JTX. The second sweep can
-fit a correction if that parent has moved enough. After verification, the next
-round starts with empty history again.
-
-The optional `broyden_factors` output requires `base_proposal_means`. It contains
-one tuple per request row, each with `(u, v)` factor pairs shaped like a single
-state. Reconstruction adds `sum(u * dot(v, new_parent - snapshot))` to the JTX
-mean. Factors must be finite and row-local. Non-finite corrected means fall back
-to the JTX mean for that row; finite corrections are not clipped. See
-[Proposal refinement](refinement.md) for the update and truncation rules.
 
 ### `standard_sampler`
 
@@ -148,8 +98,8 @@ speedup baseline and distributional reference in tests.
 | `sample` | property: the terminal state `Y_N` |
 | `rounds` | `tuple[RoundRecord, ...]` |
 | `num_steps` | `N` |
-| `target_calls` | **NFEs** — measured logical batched target calls, including warm-up/refinement |
-| `target_states_evaluated` | total rows through the target — batch volume, not NFEs |
+| `target_calls` | **NFEs** — measured logical batched target calls, including warm-up |
+| `target_states_evaluated` | total nodes evaluated by the target — batch volume, not NFEs |
 | `drafted_states` | states the proposal produced |
 | `speedup` | property: `num_steps / target_calls` |
 | `acceptance_rate` | property: accepted levels / verified levels |
@@ -165,8 +115,8 @@ speedup baseline and distributional reference in tests.
 | `batch_size`, `num_steps` | |
 | `target_calls`, `target_states_evaluated`, `drafted_states` | as above |
 | `rounds_per_trajectory` | `tuple[int, ...]` |
-| `target_calls_per_trajectory` | logical target calls involving each image, including warm-up/refinement |
-| `target_states_per_trajectory` | target rows evaluated for each image |
+| `target_calls_per_trajectory` | logical target calls involving each image, including warm-up |
+| `target_states_per_trajectory` | nodes evaluated by the target for each image |
 | `speedup` | property: `N / target_calls` — logical NFE speedup |
 | `mean_isolated_speedup` | property: mean of `N / target_calls_per_trajectory[i]` |
 | `occupancy` | property: mean fraction of the batch still live per iteration |
@@ -181,8 +131,8 @@ so progress is limited by the slowest member. Their difference measures straggle
 `RoundRecord`: `start_step`, `lookahead` (`L_n`), `committed` (in `[1, L_n]`), `accepted_depth`
 (`committed - 1` if rejected, else `committed`), `rejected`, `drafted` (`B_n`), `verified`
 (`|I(T_n)|`), `proposals_examined`.
-Both records also expose proposal-, refinement-, and verification-owned target calls and
-evaluated rows, `verification_target_means_reused`, and total per-round target work. New
+Both records also expose proposal- and verification-owned target calls and
+evaluated nodes, `verification_target_means_reused`, and total per-round target work. New
 fields default to zero for compatibility.
 
 `BatchedRoundRecord`: `iteration`, `active` (indices in the batch), `start_steps`, `committed`,
@@ -235,7 +185,7 @@ Abstract. `m^q` — the expensive map. Override `means`; **call the instance**, 
 keeps the NFE accounting.
 
 ```python
-means(indices_in_batch, states, steps) -> Array      # -> (rows, *shape)
+means(indices_in_batch, states, steps) -> Array      # -> (nodes, *shape)
 __call__(indices_in_batch, states, steps) -> Array   # counts the call, validates lengths
 freeze_drift(states, means, steps) -> Array          # required; see below
 apply_drift(drift, states, steps) -> Array           # required; inverse of freeze_drift
@@ -245,7 +195,7 @@ reset_stats()                                        # called at the start of ea
 
 `freeze_drift` / `apply_drift` are what `DelayedDriftProposal` stores about a verified node
 and how it turns that back into a proposal mean at a drafted node. Freeze the expensive
-quantity the mean is built from, not the mean: the churn kernels in `experiments/` are affine
+quantity the mean is built from, not the mean: the churn kernels of `specdiff.models` are affine
 in the network velocity, `m = a_n x + b_n v`, so they freeze `v` and re-run the step at the
 drafted node's own state and step. Sliding the increment `m - x` of eq. (7) onto the drafted
 node is only exact for a translation-like mean. The two must be exact inverses at a fixed
@@ -256,7 +206,7 @@ convention as `ProposalTransition`. One call carries entries from several images
 that conditions per image (a class label, a text prompt) needs it; one that conditions on
 nothing ignores it.
 
-Implement this as a single batched evaluation. `steps` is a tuple of integers, and rows may
+Implement this as a single batched evaluation. `steps` is a tuple of integers, and the nodes may
 belong to different steps.
 
 ### `NoiseSchedule`
@@ -335,9 +285,9 @@ reset()                                # drop per-run state
 backend_for(request) -> Backend        # static; a backend without importing ops
 ```
 
-`verify_batch` defaults to a row-wise loop over `verify`, so every rule supports batching
-without changes. An override must remain **row-independent**: row `j` may depend only on
-`request.row(j)`.
+`verify_batch` defaults to a loop over the nodes with `verify`, so every rule supports batching
+without changes. An override must keep **the nodes independent**: node `j` may depend only on
+`request.node(j)`.
 
 See [writing-a-verifier.md](writing-a-verifier.md) for the contract and the obligations.
 
@@ -364,20 +314,19 @@ create_verifier("my-rule", **kwargs) -> Verifier
 available_verifiers() -> tuple[str, ...]
 ```
 
-Registered by the library: `resample`, `rmc`, `d-grs`, `paws`, all registered on `import specdiff`.
+Registered by the library: `resample`, `rmc`, `d-grs`, `rass`, `block`, all registered on `import specdiff`.
 `rmc` is Algorithm 1 (`max_children = 1`, so pair it with `DraftTree.chain(L)`) and `d-grs` is
 Algorithm 2 (any `K`), with `residual_complement="first"` by default. D-GRS also accepts
-`"fresh"` and `"nearest_projection"`, using the same perpendicular-noise policies as PAWS; see [the paper's two algorithms](writing-a-verifier.md#the-papers-two-algorithms).
-`paws` is `RankSelectionCoupling(rank_policy="optimized", residual_complement="first",
-residual_method="inverse_cdf", residual_max_trials=10000)`,
+`"fresh"` and `"nearest_projection"`, using the same perpendicular-noise policies as RASS; see [the paper's two algorithms](writing-a-verifier.md#the-papers-two-algorithms).
+`rass` is `RankSelectionCoupling(rank_policy="optimized", residual_complement="first")`,
 with any `K`, shared positive Gaussian variance, and no temperature parameter. Rank policies
 are `optimized`, `uniform`, `max`, or a callable `(delta, K) -> weights`; complement policies
-are `first`, `fresh`, and `nearest_projection`. `residual_method` selects how the correction
-is drawn -- `inverse_cdf` inverts the closed-form residual CDF, `rejection` proposes from the
-target scalar and accepts with probability `(1 - p_omega/q_delta)_+` -- and the two sample the
-same law, differing only in cost. After a run, `verifier.residual_trials / verifier.residual_draws`
-is the realized trials per correction (`residual_trials` stays 0 under `inverse_cdf`); both
-counters reset at the start of each `sample`. See [PAWS](paws.md).
+are `first`, `fresh`, and `nearest_projection`; `residual_method` is `"rejection"` (default)
+or `"inverse_cdf"`. See [RASS](rass.md).
+`block` is `BlockVerification`, the block verification of Soen et al. (2026): a chain rule
+(`max_children = 1`) that implements `verify_chain` (`specdiff.chain.ChainVerifier`), so the
+sampler hands it the whole chain of a round at once. On one level it is their sample
+verification with the residual `(q - p)_+`.
 
 Experiments use `verifier.requires_chain` and `verifier.matched_tree(...)` instead of
 special-casing names. The latter returns the supplied tree for unrestricted rules; for
@@ -398,7 +347,7 @@ Inputs available to a verifier at one node.
 | `proposal_mean`, `target_mean`, `sigma` | `m^p(Y_u)`, `m^q(Y_u)`, `sigma_step` |
 | `children` | `(K, *state_shape)`, **in drafting order** |
 | `parent_state` | `Y_u`; optional |
-| `index_in_batch` | which image this row is — always `0` under the scalar sampler |
+| `index_in_batch` | which image this node belongs to — always `0` under the scalar sampler |
 | `rng` | the run's generator; rules should use it for reproducibility |
 | `backend` | the sampler-selected array backend; custom frameworks receive it explicitly |
 | `info` | free-form; carries `"level"` and `"node"` |
@@ -412,16 +361,16 @@ Inputs available to a verifier at one node.
 ### `BatchedVerifyRequest`
 
 `VerifyRequest` with a leading batch dimension and one substantive difference: **`sigmas` is
-per row**, because rows belong to different steps. Also carries `indices_in_batch`; `children` is
-`(batch, K, *shape)`. All rows are live — the sampler compacts rather than masks.
+per node**, because the nodes belong to different steps. Also carries `indices_in_batch`; `children` is
+`(batch, K, *shape)`. All nodes are live — the sampler compacts rather than masks.
 
-`.row(j)` extracts row `j` as a `VerifyRequest`, translating the batch-wide `info["nodes"]`
+`.node(j)` extracts node `j` as a `VerifyRequest`, translating the batch-wide `info["nodes"]`
 tuple back into the scalar contract's `info["node"]`.
 
 ### `BatchedVerifyResult`
 
 `states` `(batch, *shape)`, `accepted`, `child_index`, `proposals_examined` — tuples, validated
-row-wise. `BatchedVerifyResult.from_rows(results, ops)` builds one from a list of
+node by node. `BatchedVerifyResult.from_nodes(results, ops)` builds one from a list of
 `VerifyResult`.
 
 ---
@@ -483,7 +432,7 @@ resolve_backend(reference) -> Backend      # picks NumPy or PyTorch from an exam
 ```
 
 `Backend` is abstract with 17 methods: `zeros_stack`, `randn_stack`, `uniform`, `make_rng`,
-`take`, `put`, `repeat_rows`, `stack_rows`, `scale_rows`, `group_rows`, `norm`, `dot`, `copy`,
+`take`, `put`, `repeat_states`, `stack_states`, `scale_states`, `group_states`, `norm`, `dot`, `copy`,
 `is_finite`, `is_floating`, `finfo_eps`, `allclose`. Concrete helpers: `numel`,
 `check_state_dtype`.
 
@@ -491,6 +440,24 @@ State arrays are always stacks of shape `(num_nodes, *state_shape)`. Node and st
 plain Python ints; nothing framework-specific crosses the public API except the state arrays.
 
 Module-level helpers: `default_state(dim)`, `standard_normal_cdf(x)`, `standard_normal_sf(x)` —
-the last two without SciPy; PAWS uses SciPy separately for its scalar coupling numerics.
+the last two without SciPy; RASS uses SciPy separately for its scalar coupling numerics.
 
 See [models.md](models.md#adding-a-backend) for writing one.
+
+---
+
+## Subpackages
+
+These modules are not imported by `import specdiff`, so the core keeps only its SciPy
+dependency. Most need PyTorch.
+
+| module | content |
+| --- | --- |
+| `specdiff.parallel` | `SplitVelocity(local_velocity, devices, build, build_args, state_shape, *, label_dim=0, max_nodes_per_device=512, min_nodes_per_device=1, cpu_affinity=None, meta_map=None)`: divides each velocity call between devices; `check_split(dispatch, x, t, labels)`; `shard_bounds(num_samples, rank, world)` |
+| `specdiff.models` | `gaussian_mixture`, `edm`, `sd3`, `pixeldit`, `flux2`: each has a `build(...)` that returns a `Setting` (target, schedule, state shape, steps); the image models have `build_velocity(...)` for `SplitVelocity` workers. `toy_edm`, `toy_sd3`: closed-form stand-ins |
+| `specdiff.generate` | the generation scripts `edm`, `sd3`, `pixeldit`, `flux2`, `gaussian_mixture` (each with `main(argv)`), the shared `common` and `flow` code, and `verifier_options` (`configured_verifier(rule, options)`, `parse_verifier_options(text)`) |
+| `specdiff.metrics` | `fid`, `clip`, `coco_prompts` (each also a command) |
+| `specdiff.timing` | `ForwardCounter`, `synchronize`, `memory_start`/`memory_result`, `standard_sample`, `summarize_trials`, `time_call`, `parse_method`; `timing.phases` (phase timers of a round); `timing.trials` (one-image wall-clock trials) |
+| `specdiff.plotting` | `gaussian_mixture`, `heatmap`, `speedup` (each with a command line) |
+| `specdiff.testing.rass_reference` | an independent reference for the RASS residual (no code shared with the verifier) |
+| `specdiff.verifiers.rass` | `rank_weights(delta, K, policy)`, `save_rank_weights(path, ks)`, `preload_rank_weights(path)` |

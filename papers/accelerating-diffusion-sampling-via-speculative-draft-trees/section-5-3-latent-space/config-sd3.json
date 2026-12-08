@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "script": "sd3",
+  "model": {"network": "stabilityai/stable-diffusion-3.5-medium", "resolution_px": 512, "dtype": "bfloat16"},
+  "schedule": {"num_steps": 50, "eps": 0.8, "shift": 3.0},
+  "method": {"match": "budget"},
+  "sampling": {"num_samples": 100, "seed": 0},
+  "conditioning": {"prompts": "data/coco30k_val2014.txt", "guidance_scale": 7.0},
+  "execution": {"forward_batch": 16, "decode_batch": 8},
+  "sampler": {"prefetch": "nearest", "evaluate_leaves": false}
+}

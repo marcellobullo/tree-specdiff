@@ -1,0 +1,37 @@
+% Figure 3 of the RASS paper as a standalone PDF, drawn from the CSV files of
+% ../figure3_acceptance.py and ../figure3_simplex.py. Compile it in the folder
+% that holds the CSV files (run.sh does this), with this folder on TEXINPUTS.
+\documentclass{article}
+\usepackage[paperwidth=6.5in,paperheight=4.6in,margin=0.25in]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\pagestyle{empty}
+
+% Filled five-pointed star of rank-simplex-plot.tex; the size is the outer radius.
+\pgfdeclareplotmark{rank simplex star}{%
+  \pgfpathmoveto{\pgfpointpolar{90}{\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{126}{0.42\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{162}{\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{198}{0.42\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{234}{\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{270}{0.42\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{306}{\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{342}{0.42\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{18}{\pgfplotmarksize}}%
+  \pgfpathlineto{\pgfpointpolar{54}{0.42\pgfplotmarksize}}%
+  \pgfpathclose
+  \pgfusepathqfillstroke
+}
+
+\begin{document}
+\centering
+\def\FigureThreeDataFile{acceptance-data.csv}
+\input{acceptance}
+\par\vspace{-1.em}
+\def\RankSimplexDir{}
+\input{rank-simplex-plot}
+\end{document}

@@ -75,7 +75,7 @@ having committed between 1 and `L_n` new states, where `L_n = min(L, N - n)`.
 ```mermaid
 graph TD
     A["<b>Phase 1 — draft</b><br/>proposal expands the tree level by level<br/>sequential in depth, parallel within a level<br/><i>B = K + ... + K^L states</i>"]
-    B["<b>Phase 2 — verify</b><br/>one batched target call over the internal nodes<br/><i>|I| = B / K rows</i>"]
+    B["<b>Phase 2 — verify</b><br/>one batched target call over the internal nodes<br/><i>|I| = B / K nodes</i>"]
     C["<b>Phase 3 — accept</b><br/>walk down from the root, one Verify call per level<br/>stop at the first rejection"]
     A --> B --> C
     C -->|"commits 1..L_n states"| A
@@ -86,14 +86,7 @@ before its parent exists, so the levels are ordered; but every node at a given l
 expanded in one proposal call. Every sibling is expanded, because which one survives is not
 decided until Phase 3.
 
-With positive `proposal_refinement_iters`, Phase 1 continues with synchronous tree Picard
-sweeps. Each sweep evaluates one row-local update for every internal node, by default the
-target's frozen drift, then rebuilds the tree breadth-first with the original fixed edge
-innovations. See [Proposal refinement](refinement.md).
-
-**Phase 2 makes at most one target call over uncached internal nodes.** With
-refinement enabled, exact target means from the final sweep are reused wherever the final
-state is exactly unchanged; all remaining internal nodes share at most one final call.
+**Phase 2 makes at most one target call over the internal nodes.**
 Leaves are not parents, but `evaluate_leaves` requests their means for prefetching
 when their step is strictly below the horizon. Initialization means are also reused
 when target identity, image, step and state match exactly.
@@ -122,14 +115,15 @@ Near the end of the trajectory a full-depth tree would overshoot. Eq. (27)'s tru
 `0 .. offset[m+1]`, so truncation uses a cached slice instead of rebuilding the tree.
 
 The two samplers reach the same node set by different routes: the scalar one truncates the
-tree, the batched one filters levels by each row's own lookahead. They agree, and
+tree, the batched one filters levels by each trajectory's own lookahead. They agree, and
 `tests/test_batched.py` verifies that both paths produce bit-identical trajectories.
 
 ## Data flow through a round
 
 Trajectory state lives in flat stacks of shape `(num_nodes, *state_shape)`, indexed by node
-id. The batched sampler uses the same layout with rows laid out as `row * tree.size + node`,
-so the backend needs no gather beyond the row indexing it already has.
+id. The batched sampler uses the same layout with trajectories laid out as
+`trajectory * tree.size + node`, so the backend needs no gather beyond the stack indexing it
+already has.
 
 ```mermaid
 sequenceDiagram
@@ -166,13 +160,13 @@ override `means` and callers invoke the instance:
 
 | field | meaning |
 | --- | --- |
-| `target_calls` | batched target calls: proposal-owned, refinement, and final verification NFEs |
-| `target_states_evaluated` | total rows pushed through the target — batch volume, not NFEs |
+| `target_calls` | batched target calls: proposal-owned and final verification NFEs |
+| `target_states_evaluated` | total nodes evaluated by the target — batch volume, not NFEs |
 | `drafted_states` | states the proposal produced, `sum of B_n` |
 
 `speedup = num_steps / target_calls`. The denominator includes any warm-up call a proposal
 needed. `standard_sampler` reports `1.00x`. A round can make zero, one or several
-calls because initialization, refinement and exact reuse affect its cost. Batched results
+calls because initialization and exact reuse affect its cost. Batched results
 also record `target_calls_per_trajectory` and `target_states_per_trajectory`; each logical
 call counts once per participating image, irrespective of its number of tree nodes or
 physical model chunks.
@@ -186,10 +180,10 @@ step 1.
 
 This behavior determines the design of `batched.py`:
 
-1. **`sigma` becomes per row.** Rows of one verification batch belong to different steps, so
+1. **`sigma` becomes per node.** The nodes of one verification batch belong to different steps, so
    `BatchedVerifyRequest` carries `sigmas`, a tuple.
-2. **Live rows shrink as the round descends.** The sampler *compacts* rather than masks: each
-   each level's request contains only active rows, so verifiers do not require validity masks.
+2. **Live trajectories shrink as the round descends.** The sampler *compacts* rather than masks:
+   each level's request contains only the active trajectories, so verifiers do not require validity masks.
 3. **Cost is a max, not a mean.** One target call serves every live trajectory, so the batch
    advances at the pace of its slowest member. `speedup` (`N / iterations`) is strictly below
    `mean_isolated_speedup`; the difference measures straggler overhead and informs batch-size
@@ -198,7 +192,7 @@ This behavior determines the design of `batched.py`:
 The batched path adds two requirements: the tree must be **level-uniform** (so a level's
 candidates form a rectangular `(batch, K, *shape)` array). The proposal needs no change —
 `ProposalTransition` is the same interface at every batch size. Verification rules need no
-change either: `verify_batch` defaults to a row-wise loop over the `verify` you already wrote.
+change either: `verify_batch` defaults to a loop over the nodes with the `verify` you already wrote.
 
 ## Key decisions
 
@@ -212,6 +206,15 @@ set is a rooted tree.
 **`Verify` takes means and a scale, not distributions.** Eq. (24) is an assumption of the
 template, not an implementation detail. Encoding it in the request type means a rule may
 *rely* on it, which is what makes the rank-1 reduction legal.
+
+**The proposal has lifecycle hooks.** Useful proposals keep memory for each
+image. The delayed drift must know when a round starts and which target
+evaluations have become available; prefetching then reuses an evaluation that
+the previous round already paid for, instead of one extra target call per
+round. The hooks keep this in the proposal, not as a special case in the
+sampler. What is frozen is the target's own decision (`freeze_drift` /
+`apply_drift`): the churn kernels freeze the network velocity and run the step
+again at the drafted node, so the `eps`-dependent score correction stays exact.
 
 **Topology constraints are checked at construction.** A rule that can only couple one
 proposal sets `max_children = 1`, and the sampler rejects an incompatible branching tree

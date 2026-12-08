@@ -17,12 +17,8 @@ exactness:
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import (  # noqa: E402
     DelayedDriftProposal,
@@ -233,7 +229,7 @@ def test_refuses_a_branching_tree():
 
 def test_registered_under_rmc_on_a_bare_import():
     """`create_verifier` is what a config file addresses, and registration is a
-    side effect of importing `specdiff.verifiers` -- which `specdiff/__init__`
+    side effect of importing `specdiff.verifiers` -- which `src/specdiff/__init__`
     must therefore do eagerly."""
     assert isinstance(create_verifier("rmc"), ReflectionMaximalCoupling)
 

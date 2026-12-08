@@ -16,12 +16,8 @@ those guards were written for is the one backend nothing exercises.
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 torch = pytest.importorskip("torch")
 
@@ -331,3 +327,39 @@ def test_a_whole_sample_runs_on_the_accelerator():
     result = sampler.sample(init, rng=ops.make_rng(0, ref=init))
     assert str(result.sample.device).startswith(dev)
     assert torch.isfinite(result.sample).all()
+
+
+# ------------------------------------------------- vectorised batch verification
+@pytest.mark.parametrize("name,num_children", [("rmc", 1), ("d-grs", 1), ("d-grs", 2), ("d-grs", 4)])
+def test_vectorised_verify_batch_is_exact_and_matches_theorem_2(name, num_children):
+    """The torch `verify_batch` override (one projection, one host transfer for
+    the whole batch) must be the same coupling as the loop over the nodes: acceptance at
+    eq. (14)-(16) and committed states distributed as N(mu_q, sigma^2 I)."""
+    from specdiff.types import BatchedVerifyRequest
+
+    d, batch, sigma, delta = 16, 6000, 0.7, 1.5
+    gen = torch.Generator().manual_seed(3)
+    e = torch.randn(d, generator=gen, dtype=torch.float64)
+    e /= e.norm()
+    mu_p = torch.randn(batch, d, generator=gen, dtype=torch.float64)
+    mu_q = mu_p + delta * sigma * e
+    children = mu_p[:, None] + sigma * torch.randn(
+        batch, num_children, d, generator=gen, dtype=torch.float64)
+    request = BatchedVerifyRequest(
+        steps=(0,) * batch, indices_in_batch=tuple(range(batch)), proposal_mean=mu_p,
+        target_mean=mu_q, sigmas=(sigma,) * batch, children=children,
+        rng=torch.Generator().manual_seed(4), backend=resolve_backend(mu_p),
+    )
+    result = create_verifier(name).verify_batch(request)
+    rate = sum(result.accepted) / batch
+    expected = _predicted_acceptance(delta, num_children)
+    assert abs(rate - expected) < 4 * math.sqrt(expected * (1 - expected) / batch)
+    for j, (ok, k) in enumerate(zip(result.accepted, result.child_index)):
+        if ok:
+            assert torch.equal(result.states[j], children[j, k])
+    z = (result.states - mu_q) / sigma
+    s = z @ e
+    assert abs(s.mean().item()) < 4 / math.sqrt(batch)
+    assert abs(s.var().item() - 1.0) < 0.08
+    perp = z - s[:, None] * e
+    assert abs(perp.pow(2).sum(1).mean().item() / (d - 1) - 1.0) < 0.03

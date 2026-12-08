@@ -1,4 +1,4 @@
-"""The EDM adapter of ``experiments/images/models.py``, on CPU and with no checkpoint.
+"""The EDM adapter of ``src/specdiff/models/edm.py``, on CPU and with no checkpoint.
 
 Four things can be wrong in the port, and there is one test class for each:
 
@@ -11,7 +11,7 @@ Four things can be wrong in the port, and there is one test class for each:
     matches the reference churn scheduler's, and vanishes at exactly the two
     endpoints ``build`` claims to strip.
 ``TestTarget``
-    ``means`` is one batched call over rows at mixed steps, ``--forward-batch``
+    ``means`` is one batched call over nodes at mixed steps, ``--forward-batch``
     chunking is exact, and neither inflates the NFE count.
 ``TestSampling``
     Both rules run end to end and reproduce the standard sampler's law.
@@ -25,7 +25,6 @@ import math
 import statistics as st
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
@@ -50,9 +49,6 @@ def two_sample_ks(a, b) -> float:
     return stat
 
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "experiments"))
 
 torch = pytest.importorskip("torch")
 
@@ -64,8 +60,8 @@ from specdiff import (  # noqa: E402
     standard_sampler,
 )
 
-from images import models  # noqa: E402
-from images.toy import GaussianEDMPrecond, analytic_velocity  # noqa: E402
+from specdiff.models import edm as models  # noqa: E402
+from specdiff.models.toy_edm import GaussianEDMPrecond, analytic_velocity  # noqa: E402
 
 EPS = 0.25
 STEPS = 20
@@ -84,7 +80,7 @@ class TestChangeOfVariables:
         ``(x - D) / t`` divides a cancellation by ``t``, so at ``t = 0.01`` a
         float32 denoiser's last bits become a ~1e-4 relative error in the
         velocity. That is a property of the parameterisation, not of this port
-        -- the float64 arm is what shows the change of variables is right.
+        -- the float64 method is what shows the change of variables is right.
         """
         net = GaussianEDMPrecond(img_resolution=4).to(dtype)
         denoiser = models.EDMDenoiser(net, dtype=dtype)
@@ -118,7 +114,7 @@ class TestChangeOfVariables:
             denoiser.velocity(x, t, zeros), denoiser.velocity(x, t, zeros + 1)
         )
 
-    def test_rows_of_one_call_can_carry_different_classes(self):
+    def test_nodes_of_one_call_can_carry_different_classes(self):
         """One call, several images, several classes -- the batched case."""
         net = GaussianEDMPrecond(img_resolution=4, label_dim=3)
         denoiser = models.EDMDenoiser(net)
@@ -128,13 +124,13 @@ class TestChangeOfVariables:
 
         got = denoiser.velocity(x, t, mixed)
         for i, label in enumerate(mixed):
-            row = denoiser.velocity(x[i : i + 1], t[i : i + 1], label.reshape(1))
-            assert torch.allclose(got[i : i + 1], row, atol=1e-6)
+            single = denoiser.velocity(x[i : i + 1], t[i : i + 1], label.reshape(1))
+            assert torch.allclose(got[i : i + 1], single, atol=1e-6)
 
     def test_t_is_clamped_at_both_ends(self):
         denoiser = models.EDMDenoiser(GaussianEDMPrecond(img_resolution=4))
         x = torch.randn((2, 3, 4, 4), generator=torch.Generator().manual_seed(2))
-        # t = 1 is sigma = infinity, t = 0 is 0/0; both must return finite rows.
+        # t = 1 is sigma = infinity, t = 0 is 0/0; both must return finite velocities.
         v = denoiser.velocity(x, torch.tensor([0.0, 1.0]))
         assert torch.isfinite(v).all()
         # Clamping uses the *same* t for the network call and the division, so
@@ -273,7 +269,7 @@ class TestSchedule:
 
 
 class TestTarget:
-    def test_means_handles_rows_at_different_steps(self):
+    def test_means_handles_nodes_at_different_steps(self):
         sigmas = models.sigma_grid(STEPS)
         target = models.ChurnKernelTarget(make_denoiser(), sigmas, EPS)
         gen = torch.Generator().manual_seed(4)
@@ -281,7 +277,7 @@ class TestTarget:
         steps = (1, 4, 4, 9)
 
         got = target((0,) * len(steps), x, steps)
-        # One row at a time is the definition; the batched path must match it.
+        # One node at a time is the definition; the batched path must match it.
         want = torch.cat([target.kernel(x[i : i + 1], (s,))[0]
                           for i, s in enumerate(steps)])
         assert torch.allclose(got, want, atol=1e-6)
@@ -311,7 +307,7 @@ class TestSampling:
     @pytest.mark.parametrize("rule,tree", [
         ("rmc", DraftTree.chain(4)),
         ("d-grs", DraftTree.uniform(branching=3, lookahead=2)),
-        ("paws", DraftTree.uniform(branching=3, lookahead=2)),
+        ("rass", DraftTree.uniform(branching=3, lookahead=2)),
     ])
     def test_runs_end_to_end_and_saves_calls(self, rule, tree):
         s = models.build(make_denoiser(img_resolution=8), num_steps=STEPS, eps=EPS)
@@ -332,7 +328,7 @@ class TestSampling:
     def test_matches_the_standard_sampler_in_law(self):
         """Verify that speculation preserves the target marginal distribution.
 
-        Both arms sample the same 8x8x3 model over the same horizon; a
+        Both methods sample the same 8x8x3 model over the same horizon; a
         two-sample KS test on a fixed linear projection of the final state is
         the cheap version of ``specdiff.testing.check_exactness`` applied to the
         assembled model rather than to a rule in isolation.
@@ -475,18 +471,18 @@ class TestConditional:
 class TestSharding:
     """Splitting a run across processes, without needing a second process.
 
-    The distributed launch is `accelerate`'s job. What belongs to this repo is
-    the arithmetic (who generates which images), the shard files, and the merge
-    — and all three are testable in one process by calling the rank-parametric
-    functions directly.
+    The worker processes of `--parallel images` are tested in
+    `tests/test_parallel.py`. Here: the arithmetic (who generates which images),
+    the shard files, and the merge, in one process, by calling the
+    rank-parametric functions directly.
     """
 
     @staticmethod
     def _args(tmp_path, **over):
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         argv = ["--toy", "--toy-resolution", "8", "--toy-classes", "10",
-                "--no-accelerate", "--rule", "d-grs", "--branching", "2",
+                "--rule", "d-grs", "--branching", "2",
                 "--lookahead", "2", "--num-steps", str(STEPS),
                 "--eps", str(EPS), "--out", str(tmp_path)]
         for k, v in over.items():
@@ -495,7 +491,7 @@ class TestSharding:
 
     @pytest.mark.parametrize("num_samples,world", [(9, 2), (8, 4), (5, 5), (3, 4), (50, 1)])
     def test_blocks_are_contiguous_and_cover_everything(self, num_samples, world):
-        from images.run_edm import shard_bounds
+        from specdiff.generate.edm import shard_bounds
 
         blocks = [shard_bounds(num_samples, r, world) for r in range(world)]
         covered = [i for start, count in blocks for i in range(start, start + count)]
@@ -509,7 +505,7 @@ class TestSharding:
         Otherwise the same seed at 1 GPU and at 4 GPUs conditions on different
         classes, and the two runs' FIDs are not comparable.
         """
-        from images.run_edm import all_labels, shard_bounds
+        from specdiff.generate.edm import all_labels, shard_bounds
 
         denoiser = models.EDMDenoiser(GaussianEDMPrecond(img_resolution=8, label_dim=10))
         labels = all_labels("uniform", 12, denoiser, seed=3)
@@ -524,7 +520,7 @@ class TestSharding:
 
     def test_a_slow_rank_is_reported(self, tmp_path, capsys):
         """The whole batch waits on the slowest rank, so say so."""
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = self._args(tmp_path, num_samples=4)
         denoiser = run_edm.build_denoiser(args)
@@ -555,7 +551,7 @@ class TestSharding:
         assert "4.00x the fastest" in capsys.readouterr().out
 
     def test_two_shards_merge_into_one_run(self, tmp_path):
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = self._args(tmp_path, num_samples=9, sample_batch=4)
         denoiser = run_edm.build_denoiser(args)
@@ -596,7 +592,7 @@ class TestSharding:
         assert samples.shape == (9, *setting.state_shape)
         assert samples.dtype == torch.uint8
         # One NFE count per image, surviving both the chunking inside a rank
-        # and the merge across ranks -- entry i belongs to row i of samples.pt.
+        # and the merge across ranks -- entry i belongs to image i of samples.pt.
         rounds = meta["metric_totals"]["rounds_per_trajectory"]
         assert len(rounds) == 9
         assert all(1 <= r <= setting.num_steps for r in rounds)
@@ -616,7 +612,7 @@ class TestSharding:
 
 
 class TestMatchedChain:
-    """Sizing the RMC arm against a (K, L) tree.
+    """Sizing the RMC method against a (K, L) tree.
 
     RMC is a single-proposal coupling, so it has no tree of its own; a sweep
     hands both rules the same (K, L) and the matching decides how long the
@@ -626,7 +622,7 @@ class TestMatchedChain:
 
     def test_verification_matching_equalises_the_target_batch(self):
         """Verify that `chain(m)` evaluates `m` verification nodes."""
-        from images.run_edm import matched_chain_depth
+        from specdiff.generate.edm import matched_chain_depth
 
         for K, L in ((2, 3), (3, 2), (2, 5), (4, 3)):
             tree = DraftTree.uniform(branching=K, lookahead=L)
@@ -634,7 +630,7 @@ class TestMatchedChain:
             assert DraftTree.chain(depth).verification_budget() == tree.verification_budget()
 
     def test_budget_matching_equalises_the_proposal_budget(self):
-        from images.run_edm import matched_chain_depth
+        from specdiff.generate.edm import matched_chain_depth
 
         for K, L in ((2, 3), (3, 2), (4, 3)):
             tree = DraftTree.uniform(branching=K, lookahead=L)
@@ -643,7 +639,7 @@ class TestMatchedChain:
 
     def test_the_two_protocols_differ_by_a_factor_of_k(self):
         """Verify that proposal- and verification-matched protocols differ by `K`."""
-        from images.run_edm import matched_chain_depth
+        from specdiff.generate.edm import matched_chain_depth
 
         tree = DraftTree.uniform(branching=4, lookahead=3)
         assert matched_chain_depth(tree, 98, "verification") == 21
@@ -651,7 +647,7 @@ class TestMatchedChain:
 
     def test_both_clamp_to_the_horizon_and_converge(self):
         """A round truncates to min(depth, N - n), so depth beyond N is unreachable."""
-        from images.run_edm import matched_chain_depth
+        from specdiff.generate.edm import matched_chain_depth
 
         tree = DraftTree.uniform(branching=4, lookahead=4)      # B = 340, |I| = 85
         assert matched_chain_depth(tree, 20, "verification") == 20
@@ -660,7 +656,7 @@ class TestMatchedChain:
 
 class TestExperimentBookkeeping:
     def test_ratios_are_reconstructed_from_additive_counters(self):
-        from images.run_common import add_metrics, summarise_metrics
+        from specdiff.generate.common import add_metrics, summarise_metrics
 
         def counters(calls):
             # One image per chunk, so that image's isolated cost is the chunk's
@@ -699,7 +695,7 @@ class TestExperimentBookkeeping:
         )
 
     def test_changed_configuration_refuses_a_reused_shard(self, tmp_path):
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = TestSharding._args(tmp_path, num_samples=2, sample_batch=2)
         denoiser = run_edm.build_denoiser(args)
@@ -725,7 +721,7 @@ class TestExperimentBookkeeping:
         every shard on disk was refused, with the code the run executes
         untouched.
         """
-        from images.run_common import file_identity
+        from specdiff.generate.common import file_identity
 
         repo = tmp_path / "edm"
         (repo / ".git").mkdir(parents=True)
@@ -752,7 +748,7 @@ class TestExperimentBookkeeping:
         looking at it -- same shape, same dtype, plausible values -- so the
         signature is the only thing standing between the two.
         """
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = TestSharding._args(tmp_path, num_samples=2, sample_batch=2)
         denoiser = run_edm.build_denoiser(args)
@@ -776,7 +772,7 @@ class TestExperimentBookkeeping:
         A key that is read and ignored, or a value quietly coerced, produces a
         meta.json describing a run that did not happen.
         """
-        from images.run_common import load_sampler_config
+        from specdiff.generate.common import load_sampler_config
 
         path = tmp_path / "sampler.json"
         for text, message in (
@@ -800,7 +796,7 @@ class TestExperimentBookkeeping:
         as absent rather than as its value, changing a library default would
         silently make old shards look compatible.
         """
-        from images.run_common import SAMPLER_OPTIONS, load_sampler_config
+        from specdiff.generate.common import SAMPLER_OPTIONS, load_sampler_config
 
         path = tmp_path / "sampler.json"
         path.write_text('{"prefetch": "parent"}')
@@ -817,7 +813,7 @@ class TestExperimentBookkeeping:
         rejected for an unknown key or quietly missing an option -- which is
         worse than no template, because it looks authoritative.
         """
-        from images.run_common import (SAMPLER_OPTIONS, load_sampler_config,
+        from specdiff.generate.common import (SAMPLER_OPTIONS, load_sampler_config,
                                        print_sampler_template)
 
         print_sampler_template()
@@ -839,8 +835,8 @@ class TestExperimentBookkeeping:
         is the failure the whole resume story is built to prevent. Either way
         this test is the one that should have to be edited on purpose.
         """
-        from images import run_edm
-        from images.run_common import IGNORED_IN_SIGNATURE
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate.common import IGNORED_IN_SIGNATURE
 
         args = run_edm.parse_args(["--toy", "--out", "/tmp/unused"])
         assert {k: v for k, v in vars(args).items()
@@ -859,14 +855,15 @@ class TestExperimentBookkeeping:
     def test_the_spec_and_the_ignored_set_agree(self):
         """`where="cli"` and "not in the signature" have to stay the same fact.
 
-        They live in two files -- each driver's spec, and `run_common` -- so a
+        They live in two files -- each script's spec, and `run_common` -- so a
         parameter added to one and not the other would either leak placement
         into the signature, invalidating shards over a display choice, or hide
         something that changes the samples. The only names allowed to be ignored
         without being in a spec are the config layer's own controls.
         """
-        from images import run_edm, run_sd3
-        from images.run_common import IGNORED_IN_SIGNATURE
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate import sd3 as run_sd3
+        from specdiff.generate.common import IGNORED_IN_SIGNATURE
 
         every_cli = set()
         for params in (run_edm.PARAMS, run_sd3.PARAMS):
@@ -878,25 +875,27 @@ class TestExperimentBookkeeping:
             assert protocol & IGNORED_IN_SIGNATURE == set()
             every_cli |= cli
 
-        # The set is shared by both drivers, so it may name something only one
+        # The set is shared by both scripts, so it may name something only one
         # of them has -- `progress` is EDM's alone. What it may not do is name
         # something neither has: that is a parameter that was renamed or removed
         # while its exemption stayed behind, silently exempting nothing.
-        layer = {"config", "print_config", "config_provenance", "sampler_config"}
+        layer = {"config", "print_config", "config_provenance", "sampler_config",
+                 # the device options, added by add_device_arguments
+                 "devices", "parallel", "shard", "rank", "world"}
         assert IGNORED_IN_SIGNATURE - every_cli == layer
 
     def test_a_command_line_flag_beats_the_config_file_even_at_its_default(self, tmp_path):
         """The case that rules out comparing against a fresh parse.
 
-        `sweep.sh` passes `--match verification` and `--seed 0` on every cell,
+        A sweep script passes `--match verification` and `--seed 0` on every cell,
         and both equal the argparse defaults. A resolver that inferred "typed"
         by diffing against the defaults would let a config file silently beat an
         explicit flag -- a wrong-protocol run with a correct-looking meta.json.
         """
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         path = tmp_path / "run.json"
-        path.write_text(json.dumps({"version": 1, "driver": "edm",
+        path.write_text(json.dumps({"version": 1, "script": "edm",
                                     "schedule": {"eps": 0.9}}))
         from_file = run_edm.parse_args(
             ["--config", str(path), "--out", str(tmp_path)])
@@ -915,10 +914,10 @@ class TestExperimentBookkeeping:
         to be present at its default. Were it absent instead, changing a default
         later would make old shards look compatible.
         """
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         path = tmp_path / "run.json"
-        path.write_text(json.dumps({"version": 1, "driver": "edm",
+        path.write_text(json.dumps({"version": 1, "script": "edm",
                                     "method": {"lookahead": 5}}))
         args = run_edm.parse_args(["--config", str(path), "--out", str(tmp_path)])
         bare = run_edm.parse_args(["--out", str(tmp_path)])
@@ -931,10 +930,10 @@ class TestExperimentBookkeeping:
 
     def test_the_config_refuses_what_it_cannot_honour(self, tmp_path):
         """Every rejection here is a run that would otherwise have lied."""
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         path = tmp_path / "run.json"
-        base = {"version": 1, "driver": "edm"}
+        base = {"version": 1, "script": "edm"}
         for body, message in (
             ({**base, "nonsense": {}}, "unknown section"),
             ({**base, "method": {"eps": 0.3}}, 'belongs in "schedule"'),
@@ -946,9 +945,9 @@ class TestExperimentBookkeeping:
             ({**base, "sampler": {"prefetch": "closest"}}, "prefetch must be one of"),
             ({**base, "sampling": {"num_samples": 0}}, "must be >= 1"),
             ({**base, "model": {"toy": "yes"}}, "must be true or false"),
-            ({"version": 1, "driver": "sd3"}, "but this is the 'edm' driver"),
-            ({"driver": "edm"}, 'no "version"'),
-            ({"version": 99, "driver": "edm"}, "schema version 99"),
+            ({"version": 1, "script": "sd3"}, "but this is the 'edm' script"),
+            ({"script": "edm"}, 'no "version"'),
+            ({"version": 99, "script": "edm"}, "schema version 99"),
             (["schedule"], "expected a JSON object"),
         ):
             path.write_text(json.dumps(body))
@@ -969,12 +968,12 @@ class TestExperimentBookkeeping:
         template is: it lists every option that exists now, not the ones that
         existed when a template was last remembered.
         """
-        from images import run_edm
-        from images.run_common import SECTIONS, print_config_template
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate.common import SECTIONS, print_config_template
 
-        print_config_template(run_edm.PARAMS, driver="edm")
+        print_config_template(run_edm.PARAMS, script="edm")
         emitted = json.loads(capsys.readouterr().out)
-        assert emitted["version"] == 1 and emitted["driver"] == "edm"
+        assert emitted["version"] == 1 and emitted["script"] == "edm"
 
         # every protocol parameter appears exactly once, in its own section
         placed = [k for section in SECTIONS for k in emitted.get(section, {})]
@@ -997,10 +996,10 @@ class TestExperimentBookkeeping:
         from one is reusable by the other whether the values arrived on the
         command line or in a file.
         """
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         path = tmp_path / "run.json"
-        path.write_text(json.dumps({"version": 1, "driver": "edm",
+        path.write_text(json.dumps({"version": 1, "script": "edm",
                                     "schedule": {"eps": 0.4},
                                     "model": {"toy": True}}))
         viafile = run_edm.parse_args(["--config", str(path), "--out", str(tmp_path)])
@@ -1011,12 +1010,12 @@ class TestExperimentBookkeeping:
 
     def test_the_sampler_alias_and_the_sampler_section_agree(self, tmp_path):
         """`--sampler-config` keeps working, and says the same thing."""
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         alias = tmp_path / "sampler.json"
         alias.write_text(json.dumps({"prefetch": "parent"}))
         run = tmp_path / "run.json"
-        run.write_text(json.dumps({"version": 1, "driver": "edm",
+        run.write_text(json.dumps({"version": 1, "script": "edm",
                                    "sampler": {"prefetch": "parent"}}))
         by_alias = run_edm.parse_args(
             ["--sampler-config", str(alias), "--out", str(tmp_path)])
@@ -1030,14 +1029,14 @@ class TestExperimentBookkeeping:
                                 str(alias), "--out", str(tmp_path)])
 
     def test_s_noise_reaches_the_schedule_and_the_signature(self, tmp_path):
-        """The driver's own path, end to end, for the newest parameter.
+        """The script's own path, end to end, for the newest parameter.
 
         `build_setting` is the single place the schedule is assembled from the
         parsed arguments, so a parameter that reaches the sampler must reach it
         through there -- and having reached it, must be recorded, because it
         changes the samples.
         """
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = TestSharding._args(tmp_path, num_samples=2, sample_batch=2)
         assert args.s_noise == 1.0                       # the library default
@@ -1065,17 +1064,23 @@ class TestExperimentBookkeeping:
     def test_the_spec_defaults_match_the_adapter_defaults(self):
         """Two defaults for one setting is one too many.
 
-        The spec is the source for the driver's own parameters, but the
+        The spec is the source for the script's own parameters, but the
         adapters' `build()` keywords carry defaults of their own for callers
-        that bypass the driver -- the tests, `crosscheck_reference.py`. When
+        that bypass the script, such as the tests. When
         those disagree, `--print-config` documents one value and a direct
         `build()` call uses another, and only one of them is what the sweep
         ran. This is the sampler section's `inspect.signature` argument applied
-        to the parameters the driver does own.
+        to the parameters the script does own.
         """
         import inspect
 
-        from images import models, run_edm, run_sd3, sd3_models
+        from specdiff.models import edm as models
+
+        from specdiff.generate import edm as run_edm
+
+        from specdiff.generate import sd3 as run_sd3
+
+        from specdiff.models import sd3 as sd3_models
 
         for params, build in ((run_edm.PARAMS, models.build),
                               (run_sd3.PARAMS, sd3_models.build)):
@@ -1087,22 +1092,22 @@ class TestExperimentBookkeeping:
 
     def test_s_noise_is_a_schedule_option_in_the_config(self, tmp_path):
         """Adding a parameter is one spec entry; the file follows from it."""
-        from images import run_edm
-        from images.run_common import print_config_template
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate.common import print_config_template
 
         path = tmp_path / "run.json"
-        path.write_text(json.dumps({"version": 1, "driver": "edm",
+        path.write_text(json.dumps({"version": 1, "script": "edm",
                                     "schedule": {"s_noise": 1.5}}))
         assert run_edm.parse_args(
             ["--config", str(path), "--out", str(tmp_path)]).s_noise == 1.5
 
-        path.write_text(json.dumps({"version": 1, "driver": "edm",
+        path.write_text(json.dumps({"version": 1, "script": "edm",
                                     "schedule": {"s_noise": 0.0}}))
         with pytest.raises(SystemExit, match="s_noise must be > 0"):
             run_edm.parse_args(["--config", str(path), "--out", str(tmp_path)])
 
     def test_zero_work_shard_is_refused(self, tmp_path):
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = TestSharding._args(tmp_path, num_samples=1)
         denoiser = run_edm.build_denoiser(args)
@@ -1115,7 +1120,7 @@ class TestExperimentBookkeeping:
 
     def test_grid_keeps_a_non_square_tail(self, tmp_path):
         import PIL.Image
-        from images.run_common import save_grid
+        from specdiff.generate.common import save_grid
 
         path = tmp_path / "grid.png"
         save_grid(torch.zeros((2, 3, 8, 8), dtype=torch.uint8), path)
@@ -1123,7 +1128,7 @@ class TestExperimentBookkeeping:
 
     def test_ffhq_cache_identity_includes_the_data_source(self, tmp_path):
         from argparse import Namespace
-        from images.fid import real_cache_signature
+        from specdiff.metrics.fid import real_cache_signature
 
         a, b = tmp_path / "a", tmp_path / "b"
         a.mkdir(); b.mkdir()
@@ -1136,8 +1141,8 @@ class TestExperimentBookkeeping:
 
 
 def silent_reporter(out, **over):
-    """A reporter that writes its file but draws nothing, for driver tests."""
-    from images.run_common import ProgressReporter
+    """A reporter that writes its file but draws nothing, for script tests."""
+    from specdiff.generate.common import ProgressReporter
 
     kwargs = dict(rank=0, world=1, total=2, mode="none")
     kwargs.update(over)
@@ -1148,7 +1153,7 @@ class TestProgress:
     """The progress line is bookkeeping: it must aggregate, and never raise."""
 
     def _reporter(self, out, **over):
-        from images.run_common import ProgressReporter
+        from specdiff.generate.common import ProgressReporter
 
         kwargs = dict(rank=0, world=2, total=10, label="d-grs", mode="plain",
                       write_every_s=0.0, plain_every_s=0.0)
@@ -1206,7 +1211,7 @@ class TestProgress:
 
     def test_progress_choice_does_not_invalidate_a_shard(self, tmp_path):
         """--progress is display; a shard made under one is reusable under any."""
-        from images import run_edm
+        from specdiff.generate import edm as run_edm
 
         args = TestSharding._args(tmp_path, num_samples=2)
         denoiser = run_edm.build_denoiser(args)
@@ -1244,7 +1249,7 @@ class TestProgress:
 
 
 def test_merge_refuses_unexpected_extra_rank(tmp_path):
-    from images.run_common import load_shards
+    from specdiff.generate.common import load_shards
 
     for rank in range(3):
         (tmp_path / f"shard_{rank:03d}.pt").touch()

@@ -9,33 +9,36 @@ dependencies = ["scipy>=1.10"]
 specdiff-download-edm = "specdiff.edm_checkout:main"
 
 [project.optional-dependencies]
-# SciPy supplies PAWS optimization and inverse-CDF numerics.
-# These extras provide array backends and experiment dependencies.
+# SciPy supplies RASS optimization and inverse-CDF numerics.
+# These extras provide array backends, models, metrics and plots.
 numpy = ["numpy>=1.24"]
 torch = ["torch>=2.0"]
-# experiments/gm: plot_gm.py / heatmap.py. The sweep itself needs none of them.
+# Figures of the paper scripts (papers/). The GM generation needs none of them.
 plots = ["matplotlib>=3.7", "pandas>=2.0", "seaborn>=0.13"]
-# experiments/images: pretrained EDM checkpoints, multi-GPU sharding.
-edm = ["torch>=2.0", "accelerate>=0.26", "pillow", "diffusers>=0.30"]
-# experiments/images/fid.py. torch-fidelity is what torchmetrics' FID needs;
+# specdiff.generate.edm: pretrained EDM checkpoints (with an NVlabs/edm checkout).
+edm = ["torch>=2.0", "pillow"]
+# specdiff.generate.sd3: Stable Diffusion 3.5 through diffusers.
+sd3 = ["torch>=2.0", "pillow", "diffusers>=0.30", "transformers>=4.40", "sentencepiece", "protobuf"]
+# specdiff.generate.flux2: FLUX.2 [klein] (Flux2KleinPipeline needs diffusers 0.40).
+flux2 = ["torch>=2.0", "pillow", "diffusers>=0.40", "transformers>=4.40"]
+# specdiff.generate.pixeldit: needs a checkout of NVlabs/PixelDiT as well.
+pixeldit = ["torch>=2.0", "pillow"]
+# specdiff.metrics.fid. torch-fidelity is what torchmetrics' FID needs;
 # `datasets` only for --dataset cifar10, which fetches the real images.
 fid = ["torchmetrics>=1.0", "torch-fidelity>=0.3", "datasets>=2.14", "pillow"]
-# experiments/images/clip.py. transformers supplies the CLIP checkpoint that
-# torchmetrics' CLIPScore loads.
-# clip.py uses transformers directly (CLIPModel + processor + tokenizer),
-# matching the reference implementation's preprocessing so the scores are
-# comparable with numbers computed there.
+# specdiff.metrics.clip uses transformers directly (CLIPModel + processor +
+# tokenizer), with the preprocessing of the reference implementation, so the
+# scores are comparable with numbers computed there.
 clip = ["transformers>=4.40", "pillow"]
-# Tests, plus the plotting stack -- so `[dev]` is enough to run the GM
-# experiment end to end, figures included, without a second install.
+# Tests, plus the plotting stack.
 dev = ["numpy>=1.24", "pytest>=7", "matplotlib>=3.7", "pandas>=2.0", "seaborn>=0.13"]
 # Everything, for a working machine in one command.
 all = [
     "numpy>=1.24", "pytest>=7",
     "matplotlib>=3.7", "pandas>=2.0", "seaborn>=0.13",
-    "torch>=2.0", "accelerate>=0.26", "pillow", "diffusers>=0.30",
+    "torch>=2.0", "pillow", "diffusers>=0.40", "transformers>=4.40",
+    "sentencepiece", "protobuf",
     "torchmetrics>=1.0", "torch-fidelity>=0.3", "datasets>=2.14",
-    "transformers>=4.40",
 ]
 
 [build-system]
@@ -43,4 +46,11 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["specdiff*"]
+
+[tool.pytest.ini_options]
+# The tests import the library from src/ and the experiment code from the
+# repository root, so they run without an install.
+pythonpath = ["src", "."]
+testpaths = ["tests"]

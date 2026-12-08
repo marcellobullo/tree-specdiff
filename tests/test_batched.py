@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import (  # noqa: E402
     BatchedSpeculativeSampler,
@@ -37,8 +33,8 @@ class CoinFlipVerifier(Verifier):
     """Accepts a uniformly chosen child with probability ``p``, else resamples.
 
     Exact only when the proposal equals the target (delta = 0), which is the
-    regime the sampler tests run in. Its point is that acceptance varies row to
-    row, so trajectories in a batch genuinely desynchronise.
+    regime the sampler tests run in. Its point is that acceptance varies from one
+    trajectory to the next, so trajectories in a batch genuinely desynchronise.
     """
 
     name = "coin"
@@ -82,7 +78,7 @@ class ParityVerifier(Verifier):
             self._decide(s, b, request.num_children)
             for s, b in zip(request.steps, request.indices_in_batch)
         ]
-        states = ops.stack_rows(
+        states = ops.stack_states(
             [
                 request.target_mean[j] if p is None else request.children[j][p]
                 for j, p in enumerate(picks)
@@ -96,7 +92,7 @@ class ParityVerifier(Verifier):
 
 
 class LoopOnlyParityVerifier(ParityVerifier):
-    """Same rule with the override removed, forcing the row-wise fallback."""
+    """Same rule with the override removed, forcing the fallback loop over the nodes."""
 
     name = "parity-loop"
     verify_batch = Verifier.verify_batch
@@ -164,7 +160,7 @@ def test_batch_of_one_reproduces_the_scalar_trajectory_exactly():
     """The counts agreeing is weak; the *samples* must agree too.
 
     Both samplers reach the same draft nodes by different routes -- the scalar
-    one truncates the tree, the batched one filters levels by per-row lookahead
+    one truncates the tree, the batched one filters levels by the lookahead of each trajectory
     -- so they must consume the RNG in the same order. Anything that reorders
     the draws in ``_draft`` shows up here and nowhere else.
     """
@@ -215,7 +211,7 @@ def test_batch_of_one_matches_the_scalar_sampler_with_a_remembering_proposal():
 def test_both_samplers_default_to_the_same_carry_policy():
     """The two samplers must not disagree about what "no argument" means.
 
-    The image drivers run the batched sampler; the GM sweep and most tests run
+    The image scripts run the batched sampler; the GM sweep and most tests run
     the scalar one. A split default would make the two halves of the same paper
     incomparable for a reason neither meta.json nor the figures would record.
     """
@@ -257,19 +253,19 @@ def test_every_prefetch_policy_matches_the_scalar_sampler():
             why = f"prefetch={prefetch} evaluate_leaves={leaves}"
             assert np.array_equal(rs.trajectory, rb.trajectories[0]), why
             # The counters have to agree too: "none" buys its exact root drift
-            # with an extra call per round, and both the leaf rows and the
-            # reused root must land the same way in the row count.
+            # with an extra call per round, and both the leaf nodes and the
+            # reused root must land the same way in the node count.
             assert rb.target_calls == rs.target_calls, why
             assert rb.target_states_evaluated == rs.target_states_evaluated, why
 
 
-def test_rows_reuse_their_own_root_mean_independently():
-    """One row skipping its root must not skip anybody else's.
+def test_images_reuse_their_own_root_mean_independently():
+    """One trajectory skipping its root must not skip anybody else's.
 
-    Under nearest + evaluate_leaves, a row that accepted every level already
-    knows its next root's target mean and drops it from the batch. Rows reject
+    Under nearest + evaluate_leaves, a trajectory that accepted every level already
+    knows its next root's target mean and drops it from the batch. Trajectories reject
     at different depths, so within one round some qualify and some do not, and
-    the saving has to be accounted per row. ``check_contract`` re-evaluates
+    the saving has to be accounted per trajectory. ``check_contract`` re-evaluates
     every reused mean and raises if one is wrong, so this fails loudly rather
     than drifting.
     """
@@ -284,7 +280,7 @@ def test_rows_reuse_their_own_root_mean_independently():
     r = sampler.sample(np.zeros((batch, 3)), rng=np.random.default_rng(0))
     assert sum(sum(rec.committed) for rec in r.rounds) == batch * N
 
-    # What Phase 2 would have cost with no row ever reusing its root.
+    # What Phase 2 would have cost with no trajectory ever reusing its root.
     no_reuse = sum(
         sampler.tree.truncate(min(sampler.tree.depth, N - start))
                .verification_budget(evaluate_leaves=True)
@@ -383,7 +379,7 @@ def test_batched_trajectory_law_is_unchanged():
     assert abs(finals.var() / var - 1.0) < 0.06
 
 
-def test_vectorised_verify_batch_agrees_with_the_row_loop():
+def test_vectorised_verify_batch_agrees_with_the_node_loop():
     """Overriding verify_batch is an optimisation, never a behaviour change."""
     N, batch = 20, 12
     out = {}
@@ -404,7 +400,7 @@ def test_delayed_drift_keeps_one_drift_per_image():
     so the property is tested where it now lives: the proposal itself indexes
     its buffer by ``indices_in_batch``. Three images given three different
     roots must draft three different means from an identical state -- if the
-    buffer were shared, all three rows would come back equal.
+    buffer were shared, all three images would come back equal.
     """
     target = LinearGaussianTarget(A)
     proposal = DelayedDriftProposal(target)
@@ -471,7 +467,7 @@ def test_contract_checking_is_as_strict_batched_as_scalar():
     """check_contract=True must not weaken when you move to the batched sampler.
 
     CheckedVerifier.verify_batch delegates to inner.verify_batch, so
-    CheckedVerifier.verify never runs on this path; the per-row checks have to
+    CheckedVerifier.verify never runs on this path; the checks of each node have to
     be applied there too or a malformed state reaches the buffer and surfaces
     as an opaque backend broadcast error.
     """
@@ -486,7 +482,7 @@ def test_contract_checking_is_as_strict_batched_as_scalar():
     try:
         sampler.sample(np.zeros((3, 3)))
     except ValueError as exc:
-        assert "expected (3,)" in str(exc) and "row" in str(exc)
+        assert "expected (3,)" in str(exc) and "node" in str(exc)
     else:
         raise AssertionError("a wrong-shaped state was not caught on the batched path")
 

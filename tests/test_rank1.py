@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import VerifyRequest  # noqa: E402
 from specdiff.ops import standard_normal_cdf, standard_normal_sf  # noqa: E402

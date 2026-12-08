@@ -34,7 +34,7 @@ class ExactProposal(ProposalTransition):
         return 0.5 * states + 0.25
 
 
-@pytest.mark.parametrize("rule", ["rmc", "d-grs", "paws"])
+@pytest.mark.parametrize("rule", ["rmc", "d-grs", "rass"])
 @pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize("scales", [[0.] * 5, [0., .2, 0., .2, 0.]])
 def test_full_trajectory_and_no_terminal_target_call(rule, batched, scales):

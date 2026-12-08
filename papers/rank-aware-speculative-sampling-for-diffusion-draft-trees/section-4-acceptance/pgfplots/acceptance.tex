@@ -1,0 +1,88 @@
+% Figure 3, top: acceptance against delta. Needs the packages in the preamble of figure3.tex.
+% The CSV path is relative to the main manuscript .tex file.
+% To change it, define \FigureThreeDataFile before inputting this file.
+\begingroup
+\providecommand{\FigureThreeDataFile}{figures/analysis/data/acceptance-data.csv}
+\pgfplotstableread[col sep=comma]{\FigureThreeDataFile}\FigureThreeData
+
+\definecolor{figureThreeBlue}{HTML}{1F77B4}
+\definecolor{figureThreeOrange}{HTML}{FF7F0E}
+\pgfplotsset{
+  figure three rass/.style={color=figureThreeOrange,line width=0.95pt},
+  figure three dgrs/.style={color=figureThreeBlue,dashed,line width=0.85pt},
+  figure three upper/.style={color=black,line width=0.8pt}
+}
+
+% Each column contains the original 41 values; lines join adjacent samples.
+\newcommand{\FigureThreePanel}[1]{%
+  \addplot[figure three upper,forget plot]
+    table[x=delta,y=upper_bound_k#1] {\FigureThreeData};
+  \addplot[figure three rass,forget plot]
+    table[x=delta,y=rass_k#1] {\FigureThreeData};
+  \addplot[figure three dgrs,forget plot]
+    table[x=delta,y=dgrs_k#1] {\FigureThreeData};
+}
+
+\begin{tikzpicture}
+  \begin{groupplot}[
+    group style={
+      group size=3 by 1,
+      horizontal sep=0.035\linewidth,
+      ylabels at=edge left,
+      yticklabels at=edge left
+    },
+    width=0.28\linewidth,
+    height=0.14\linewidth,
+    scale only axis,
+    xmin=0,xmax=4,
+    ymin=0,ymax=1.025,
+    xtick={0,1,2,3,4},
+    ytick={0,0.2,0.4,0.6,0.8,1},
+    xlabel={Mean displacement $\delta$},
+    ylabel={Acceptance probability},
+    axis lines=left,
+    axis line style={black!65,-},
+    tick align=outside,
+    tick style={black!65},
+    tick label style={font=\scriptsize},
+    label style={font=\small},
+    title style={font=\small, yshift=-7pt},
+    yticklabel style={
+      /pgf/number format/fixed,
+      /pgf/number format/precision=1,
+      /pgf/number format/fixed zerofill
+    },
+    scaled ticks=false,
+    grid=major,
+    major grid style={black!10,line width=0.25pt},
+    no markers
+  ]
+    \nextgroupplot[
+      title={$K=2$},
+      legend to name=figureThreeAcceptanceLegend,
+      legend columns=3,
+      legend style={
+        draw=none,
+        font=\small,
+        cells={anchor=west},
+        /tikz/every even column/.append style={column sep=0.6em}
+      }
+    ]
+    \FigureThreePanel{2}
+    \addlegendimage{figure three rass}
+    \addlegendentry{RASS}
+    \addlegendimage{figure three dgrs}
+    \addlegendentry{D-GRS}
+    \addlegendimage{figure three upper}
+    \addlegendentry{$\alpha_K^{\mathrm{up}}(\delta)$}
+
+    \nextgroupplot[title={$K=4$}]
+    \FigureThreePanel{4}
+
+    \nextgroupplot[title={$K=8$}]
+    \FigureThreePanel{8}
+  \end{groupplot}
+  \node[anchor=north] at ([yshift=4mm]current bounding box.north)
+    {\pgfplotslegendfromname{figureThreeAcceptanceLegend}};
+\end{tikzpicture}
+\endgroup

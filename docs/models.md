@@ -33,8 +33,8 @@ class MyDenoiser(TargetTransition):
         self.net, self.times, self.gamma = net, times, gamma
 
     def means(self, indices_in_batch, states, steps):
-        """(rows, *state_shape) states at `rows` step indices -> means, same shape."""
-        t = self.times[list(steps)]           # steps is a tuple of ints, one per row
+        """(nodes, *state_shape) states at one step index per node -> means, same shape."""
+        t = self.times[list(steps)]           # steps is a tuple of ints, one per node
         drift = self.net(states, t)
         return states + self.gamma * drift
 
@@ -51,10 +51,10 @@ class MyDenoiser(TargetTransition):
 
 `means` is called **once per round** with the round's entire verification batch — every
 internal node of the draft tree, and under the batched sampler every live trajectory's
-internal nodes too. Implement it as one batched network evaluation; evaluating rows
+internal nodes too. Implement it as one batched network evaluation; evaluating nodes
 individually removes the intended parallelism.
 
-`steps` is a tuple of plain Python ints, and rows may sit at **different** steps. If your
+`steps` is a tuple of plain Python ints, and the nodes may sit at **different** steps. If your
 network takes a scalar timestep, group by step:
 
 ```python
@@ -67,9 +67,9 @@ network takes a scalar timestep, group by step:
 ```
 
 That is what `examples/gaussian_mixture.py` does. It costs one network call per *distinct*
-step rather than one per row, and within a round the distinct steps number at most `L`.
+step rather than one per node, and within a round the distinct steps number at most `L`.
 
-`__call__` validates that the result contains one row per input step, so shape errors fail
+`__call__` validates that the result contains one mean per input step, so shape errors fail
 before sampling continues.
 
 ## The schedule
@@ -143,8 +143,8 @@ TargetTransition.apply_drift(drift, states, steps)    # carried value -> mean at
 ```
 
 Sliding the increment `m - x` itself onto the drafted node is only right for a target whose
-mean is a translation of its input. The churn kernels of `experiments/` (`gm/models.py`,
-`images/models.py`, `images/sd3_models.py`) and `examples/gaussian_mixture.py` are not: their
+mean is a translation of its input. The churn kernels of `specdiff.models` (`gaussian_mixture`, `edm`, `sd3`,
+`pixeldit`, `flux2`) and `examples/gaussian_mixture.py` are not: their
 mean is affine in the network velocity, `m_n(x) = a_n x + b_n v(x)`, where `b_n` carries the
 `eps`-dependent score correction `-(1/2) eps^2 g^2(sigma_n)`. Freezing `m - x` there would
 freeze that correction at the stale state and step, and the proposal degrades with `eps`. So
@@ -227,7 +227,7 @@ DraftTree([-1, 0, 0, 1, 1, 2])                # arbitrary pruned tree, parents[u
 The cost knobs, for a uniform tree:
 
 - `tree.budget` = `B` = `K + ... + K^L`, the proposal evaluations per round (eq. 12)
-- `len(tree.internal_nodes)` = `|I|` = `B / K`, the **rows in the single target call** (eq. 26)
+- `len(tree.internal_nodes)` = `|I|` = `B / K`, the **nodes in the single target call** (eq. 26)
 - `tree.depth` = `L`, the most steps one round can commit
 
 Deeper trees raise the ceiling; wider ones raise the per-level acceptance probability. Both
@@ -269,7 +269,7 @@ from specdiff.ops import Backend
 class JaxBackend(Backend):
     name = "jax"
     # 17 methods: zeros_stack, randn_stack, uniform, make_rng, take, put,
-    # repeat_rows, stack_rows, scale_rows, group_rows, norm, dot, copy,
+    # repeat_states, stack_states, scale_states, group_states, norm, dot, copy,
     # is_finite, is_floating, finfo_eps, allclose
 
 sampler = SpeculativeSampler(..., backend=JaxBackend())

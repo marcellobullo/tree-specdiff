@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "script": "edm",
+  "model": {"network": "edm/edm-ffhq-64x64-uncond-vp.pkl"},
+  "schedule": {"num_steps": 100},
+  "method": {
+    "match": "budget",
+    "verifier_options": "{\"rass\": {\"residual_method\": \"inverse_cdf\"}}"
+  },
+  "sampling": {"num_samples": 500, "seed": 0},
+  "conditioning": {"labels": "auto"},
+  "sampler": {"prefetch": "nearest", "evaluate_leaves": true}
+}

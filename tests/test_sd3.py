@@ -1,6 +1,6 @@
 """The SD3 latent-space adapter, on CPU and with no 16 GiB download.
 
-The toy pipeline in `experiments/images/toy_sd3.py` makes each prompt name a
+The toy pipeline in `src/specdiff/models/toy_sd3.py` makes each prompt name a
 constant latent, so a finished trajectory lands *exactly* on that prompt's
 value -- the last step is deterministic and pulls `x + dt (x - mu)/sigma` to
 `mu` regardless of the path. This makes prompt routing directly testable with
@@ -11,14 +11,10 @@ from __future__ import annotations
 
 import json
 import random
-import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "experiments"))
 
 torch = pytest.importorskip("torch")
 
@@ -30,8 +26,8 @@ from specdiff import (  # noqa: E402
     create_verifier,
 )
 
-from images import sd3_models as sd3  # noqa: E402
-from images.toy_sd3 import ToySD3Pipeline, guided_mu, prompt_mu  # noqa: E402
+from specdiff.models import sd3  # noqa: E402
+from specdiff.models.toy_sd3 import ToySD3Pipeline, guided_mu, prompt_mu  # noqa: E402
 
 PROMPTS = ["a cat", "a dog", "a boat"]
 STEPS, EPS = 20, 0.25
@@ -48,11 +44,11 @@ class TestSchedule:
     def test_matches_the_pixel_adapter_exactly(self):
         """Verify that the duplicated pixel and latent implementations remain equivalent.
 
-        `sd3_models.py` copies `sigma_grid`/`churn_std_grid` from `models.py`
+        `specdiff.models.sd3` copies `sigma_grid`/`churn_std_grid` from `specdiff.models.edm`
         rather than importing them, so the latent and pixel experiments stay
         independent. This is the guard that makes the duplication safe.
         """
-        from images import models as pixel
+        from specdiff.models import edm as pixel
 
         for shift in (1.0, 3.0):
             a = pixel.sigma_grid(STEPS, shift)
@@ -101,8 +97,8 @@ class TestVelocity:
         want = (x - mu) / t.view(-1, 1, 1, 1)
         assert torch.allclose(got, want, atol=1e-5)
 
-    def test_rows_of_one_call_carry_their_own_prompt(self):
-        """Verify that one forward pass can use a distinct caption per row."""
+    def test_nodes_of_one_call_carry_their_own_prompt(self):
+        """Verify that one forward pass can use a distinct caption per node."""
         den, _ = make()
         den.set_prompt_batch([0, 1, 2])
         x = torch.zeros((3, *den.state_shape))
@@ -110,8 +106,8 @@ class TestVelocity:
 
         got = den.velocity(x, t, [0, 1, 2])
         for i in range(3):
-            row = den.velocity(x[i : i + 1], t[i : i + 1], [i])
-            assert torch.allclose(got[i : i + 1], row, atol=1e-6)
+            single = den.velocity(x[i : i + 1], t[i : i + 1], [i])
+            assert torch.allclose(got[i : i + 1], single, atol=1e-6)
         assert not torch.allclose(got[0], got[1])
 
     def test_guidance_moves_the_target_predictably(self):
@@ -124,7 +120,7 @@ class TestVelocity:
         mu = guided_mu(PROMPTS[0], 7.0)
         assert torch.allclose(got, (x - mu) / 0.5, atol=1e-4)
 
-    def test_set_prompt_batch_selects_the_global_rows(self):
+    def test_set_prompt_batch_selects_the_global_prompts(self):
         """Two levels of indexing: global on upload, batch-local on the call."""
         den, _ = make()
         x = torch.zeros((2, *den.state_shape))
@@ -181,7 +177,7 @@ class TestSampling:
     @pytest.mark.parametrize("rule,tree", [
         ("rmc", DraftTree.chain(4)),
         ("d-grs", DraftTree.uniform(branching=2, lookahead=3)),
-        ("paws", DraftTree.uniform(branching=2, lookahead=3)),
+        ("rass", DraftTree.uniform(branching=2, lookahead=3)),
     ])
     def test_single_trajectory_lands_on_its_prompt(self, rule, tree):
         den, s = make(["a cat"])
@@ -235,15 +231,15 @@ class TestSampling:
         assert torch.allclose(forward, reversed_.flip(0), atol=1e-3)
 
 
-class TestDriver:
-    """`run_sd3.py`. Kept a separate file from `run_edm.py` by choice, so the
+class TestScript:
+    """`specdiff.generate.sd3`. Kept a separate file from `specdiff.generate.edm` by choice, so the
     pieces they duplicate are pinned against each other here."""
 
     @staticmethod
     def _args(tmp_path, **over):
-        from images import run_sd3
+        from specdiff.generate import sd3 as run_sd3
 
-        argv = ["--toy", "--toy-resolution", "64", "--no-accelerate",
+        argv = ["--toy", "--toy-resolution", "64",
                 "--device", "cpu", "--rule", "d-grs", "--branching", "2",
                 "--lookahead", "2", "--num-steps", str(STEPS), "--eps", str(EPS),
                 "--guidance-scale", "1.0", "--out", str(tmp_path)]
@@ -251,9 +247,10 @@ class TestDriver:
             argv += [f"--{k.replace('_', '-')}", str(v)]
         return run_sd3.parse_args(argv)
 
-    def test_shard_and_match_logic_agree_with_the_pixel_driver(self):
+    def test_shard_and_match_logic_agree_with_the_pixel_script(self):
         """Duplicated on purpose; this is what stops the copies drifting."""
-        from images import run_edm, run_sd3
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate import sd3 as run_sd3
 
         for n, world in ((9, 2), (8, 4), (5, 5), (256, 4)):
             for rank in range(world):
@@ -268,14 +265,15 @@ class TestDriver:
     def test_the_two_specs_share_their_common_parameters(self):
         """The other half of the duplication guard, for the parameter specs.
 
-        Everything the two drivers have in common must mean the same thing in
+        Everything the two scripts have in common must mean the same thing in
         both -- same section, same type, same protocol-or-placement answer -- or
         one config file's `schedule` is another's `method`. Defaults are allowed
         to differ, but only the ones that differ for a reason: SD3 ships a
         shorter horizon, a shifted sigma grid, a bigger latent and a bigger
         default run.
         """
-        from images import run_edm, run_sd3
+        from specdiff.generate import edm as run_edm
+        from specdiff.generate import sd3 as run_sd3
 
         edm = {p.name: p for p in run_edm.PARAMS}
         sd3_ = {p.name: p for p in run_sd3.PARAMS}
@@ -297,7 +295,7 @@ class TestDriver:
         }
 
     def test_prompt_file_is_read_as_a_prefix(self, tmp_path):
-        from images import run_sd3
+        from specdiff.generate import sd3 as run_sd3
 
         f = tmp_path / "p.txt"
         f.write_text("a cat\na dog\na boat\n")
@@ -315,9 +313,9 @@ class TestDriver:
         """Image i's noise comes from (seed + i) alone.
 
         Otherwise the same seed at a different `--sample-batch` or process count
-        starts from different states, and two arms are no longer paired.
+        starts from different states, and two methods are no longer paired.
         """
-        from images import run_sd3
+        from specdiff.generate import sd3 as run_sd3
 
         f = tmp_path / "p.txt"
         f.write_text("\n".join(PROMPTS * 2) + "\n")
@@ -335,8 +333,8 @@ class TestDriver:
         assert not torch.allclose(whole[0], whole[1])
 
     def test_two_shards_merge_and_each_image_keeps_its_caption(self, tmp_path):
-        from images import run_sd3
-        from images.toy_sd3 import prompt_mu
+        from specdiff.generate import sd3 as run_sd3
+        from specdiff.models.toy_sd3 import prompt_mu
 
         f = tmp_path / "p.txt"
         f.write_text("\n".join(PROMPTS * 2) + "\n")
@@ -386,9 +384,9 @@ class TestClipScoring:
             return (100.0 - 100.0 * (mu - want).abs()).clamp(min=0.0)
 
     def _run_dir(self, tmp_path, prompts_file, num_samples):
-        from images import run_sd3
+        from specdiff.generate import sd3 as run_sd3
 
-        args = TestDriver._args(tmp_path, prompts=str(prompts_file),
+        args = TestScript._args(tmp_path, prompts=str(prompts_file),
                                 num_samples=num_samples, sample_batch=num_samples)
         den = run_sd3.build_denoiser(args)
         s = run_sd3.build_setting(args, den)
@@ -399,7 +397,7 @@ class TestClipScoring:
         return tmp_path
 
     def test_captions_are_recovered_from_meta(self, tmp_path):
-        from images import clip
+        from specdiff.metrics import clip
 
         f = tmp_path / "p.txt"
         f.write_text("\n".join(PROMPTS) + "\n")
@@ -407,13 +405,13 @@ class TestClipScoring:
         assert clip.cell_prompts(run, 3, None) == PROMPTS
 
     def test_a_single_prompt_is_repeated(self, tmp_path):
-        from images import clip
+        from specdiff.metrics import clip
 
         (tmp_path / "meta.json").write_text(json.dumps({"prompt": "a cat"}))
         assert clip.cell_prompts(tmp_path, 3, None) == ["a cat"] * 3
 
     def test_neither_field_is_refused(self, tmp_path):
-        from images import clip
+        from specdiff.metrics import clip
 
         (tmp_path / "meta.json").write_text(json.dumps({"num_samples": 3}))
         with pytest.raises(SystemExit, match="neither"):
@@ -421,7 +419,7 @@ class TestClipScoring:
 
     def test_blank_lines_are_refused(self, tmp_path):
         """One caption per line is only unambiguous if none can be empty."""
-        from images import clip
+        from specdiff.metrics import clip
 
         f = tmp_path / "p.txt"
         f.write_text("a cat\n\na dog\n")
@@ -429,14 +427,14 @@ class TestClipScoring:
             clip.cell_prompts(tmp_path, 2, str(f))
 
     def test_a_literal_caption_override_is_not_read_as_a_path(self, tmp_path):
-        from images import clip
+        from specdiff.metrics import clip
 
         assert clip.cell_prompts(tmp_path, 2, "a photo of a cat") == \
             ["a photo of a cat"] * 2
 
     def test_images_are_paired_with_their_own_caption(self, tmp_path):
         """Detect off-by-one errors in caption-to-image alignment."""
-        from images import clip
+        from specdiff.metrics import clip
 
         f = tmp_path / "p.txt"
         f.write_text("\n".join(PROMPTS) + "\n")
@@ -460,7 +458,7 @@ class TestClipScoring:
         standard error sees through that variation; the unpaired one does not,
         which is how a real gap hides at realistic sample counts.
         """
-        from images import clip
+        from specdiff.metrics import clip
 
         gen = torch.Generator().manual_seed(0)
         base_scores = 20.0 + 5.0 * torch.randn(200, generator=gen)   # caption spread
@@ -476,7 +474,7 @@ class TestClipScoring:
         assert abs(d["z"]) > 10                              # visible when paired
 
     def test_incomparable_cells_give_no_delta(self, tmp_path):
-        from images import clip
+        from specdiff.metrics import clip
 
         a = clip.summarise(Path("a"), torch.ones(5), "fake", None)
         b = clip.summarise(Path("b"), torch.ones(3), "fake", None)
@@ -505,7 +503,7 @@ class TestCocoPrompts:
         return str(p)
 
     def test_num_is_a_true_prefix(self, tmp_path):
-        from images.coco_prompts import select
+        from specdiff.metrics.coco_prompts import select
 
         path = self._annotations(tmp_path)
         big, big_ids = select(path, 40, 0, seed=7)
@@ -515,14 +513,14 @@ class TestCocoPrompts:
 
     def test_file_order_does_not_change_the_set(self, tmp_path):
         """Sorting before the shuffle is what guarantees this."""
-        from images.coco_prompts import select
+        from specdiff.metrics.coco_prompts import select
 
         a, ids_a = select(self._annotations(tmp_path / "a"), 20, 0, seed=7)
         b, ids_b = select(self._annotations(tmp_path / "b"), 20, 0, seed=7)
         assert ids_a == ids_b and a == b
 
     def test_lowest_annotation_id_wins(self, tmp_path):
-        from images.coco_prompts import select
+        from specdiff.metrics.coco_prompts import select
 
         captions, ids = select(self._annotations(tmp_path), 5, 0, seed=7)
         for cap, img in zip(captions, ids):
@@ -530,21 +528,21 @@ class TestCocoPrompts:
 
     def test_captions_are_whitespace_normalised(self, tmp_path):
         """One caption per line is only unambiguous if none contains a newline."""
-        from images.coco_prompts import normalise, select
+        from specdiff.metrics.coco_prompts import normalise, select
 
         captions, _ = select(self._annotations(tmp_path), 5, 0, seed=7)
         assert all("\n" not in c and c == c.strip() for c in captions)
         assert normalise("  a\n b  ") == "a b"
 
     def test_asking_for_more_than_exists_is_refused(self, tmp_path):
-        from images.coco_prompts import select
+        from specdiff.metrics.coco_prompts import select
 
         with pytest.raises(SystemExit, match="exceeds"):
             select(self._annotations(tmp_path, n=10), 20, 0, seed=7)
 
 
 def test_paired_delta_refuses_different_pairing_signatures():
-    from images import clip
+    from specdiff.metrics import clip
 
     scores = torch.tensor([1.0, 2.0, 3.0])
     a = clip.summarise(Path("a"), scores, "fake", None)
@@ -554,7 +552,7 @@ def test_paired_delta_refuses_different_pairing_signatures():
 
 
 def test_clip_cache_signature_tracks_model_prompts_and_samples(tmp_path):
-    from images import clip
+    from specdiff.metrics import clip
 
     cell = tmp_path / "cell"
     cell.mkdir()
@@ -564,7 +562,7 @@ def test_clip_cache_signature_tracks_model_prompts_and_samples(tmp_path):
     meta = {"prompts_file": str(prompts), "seed": 0,
             "prompt_seed_rule": "image i = line i"}
     (cell / "meta.json").write_text(json.dumps(meta))
-    args = TestDriver._args(cell, prompts=str(prompts), num_samples=1)
+    args = TestScript._args(cell, prompts=str(prompts), num_samples=1)
     args.model, args.dtype = "model-a", "float32"
 
     first = clip.cache_signature(cell, args, meta)
@@ -580,18 +578,18 @@ class TestFrozenDrift:
         """The latent kernel freezes the velocity like the pixel one does."""
         den, s = make()
         t = s.target
-        rows, steps = (0, 1, 2), (0, 5, 11)
-        den.set_prompt_batch(list(rows))
+        images, steps = (0, 1, 2), (0, 5, 11)
+        den.set_prompt_batch(list(images))
         x = torch.randn((3, *s.state_shape), generator=torch.Generator().manual_seed(32))
-        m = t(rows, x, steps)
+        m = t(images, x, steps)
         v = t.freeze_drift(x, m, steps)
         idx = torch.tensor([st + t.step_offset for st in steps])
-        v_true = den.velocity(x, t.sigmas[idx].to(torch.float32), rows)
+        v_true = den.velocity(x, t.sigmas[idx].to(torch.float32), images)
         assert torch.allclose(v, v_true, atol=1e-4, rtol=1e-5)
         assert torch.allclose(t.apply_drift(v, x, steps), m, atol=1e-6)
 
 
-@pytest.mark.parametrize("rule", ["rmc", "d-grs", "paws"])
+@pytest.mark.parametrize("rule", ["rmc", "d-grs", "rass"])
 def test_zero_churn_runs_full_sd3_trajectory(rule):
     den, _ = make(["a cat"], px=16)
     setting = sd3.build(den, num_steps=6, eps=0.)

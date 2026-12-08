@@ -14,13 +14,9 @@ state would only catch indirectly.
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from specdiff import (  # noqa: E402
     DelayedDriftProposal,
@@ -314,7 +310,7 @@ if __name__ == "__main__":
 @pytest.mark.parametrize("mode", ["first", "fresh", "nearest_projection"])
 def test_configurable_residual_joint_law(mode):
     from scipy.stats import kstest
-    from experiments.verifier_config import configured_verifier
+    from specdiff.generate.verifier_options import configured_verifier
 
     rule = configured_verifier("d-grs", {"d-grs": {"residual_complement": mode}})
     rng = np.random.default_rng(91)
