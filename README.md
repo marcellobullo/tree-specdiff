@@ -1,4 +1,10 @@
 # Speculative Diffusion Sampling over Draft Trees
+[![Google Scholar](https://img.shields.io/badge/Marcello_Bullo-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=k0a9iN8AAAAJ&hl=it&oi=sra)
+[![Google Scholar](https://img.shields.io/badge/Yanxiao_Liu-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=M6u1tgUAAAAJ&hl=it&oi=sra)
+[![Google Scholar](https://img.shields.io/badge/Öykü_Sıla_Güner-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=TJywazYAAAAJ&hl=it&oi=sra)
+[![Google Scholar](https://img.shields.io/badge/Arpan_Mukherjee-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=jAS9pzQAAAAJ&hl=it&oi=sra)
+[![Google Scholar](https://img.shields.io/badge/Deniz_Gündüz-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=MbmKROkAAAAJ&hl=it&oi=ao)
+
 <p align="center">
   <img src="assets/tree-specdiff-banner.png" alt="One speculative round: drafting, one batched target call, verification" width="100%">
 </p>
@@ -8,12 +14,6 @@
 
 **Rank-Aware Speculative Sampling for Diffusion Draft Trees**
 [![arXiv](https://img.shields.io/badge/arXiv-2610.02251-B31B1B?style=flat&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2610.02251)
-
-[![Google Scholar](https://img.shields.io/badge/Marcello_Bullo-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=k0a9iN8AAAAJ&hl=it&oi=sra)
-[![Google Scholar](https://img.shields.io/badge/Yanxiao_Liu-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=M6u1tgUAAAAJ&hl=it&oi=sra)
-[![Author](https://img.shields.io/badge/Öykü_Sıla_Güner-181717?logo=github&logoColor=white)](https://github.com/oykusilaguner)
-[![Google Scholar](https://img.shields.io/badge/Arpan_Mukherjee-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=jAS9pzQAAAAJ&hl=it&oi=sra)
-[![Google Scholar](https://img.shields.io/badge/Deniz_Gündüz-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=MbmKROkAAAAJ&hl=it&oi=ao)
 
 This repository holds the code of two papers:
 
@@ -217,3 +217,25 @@ accepts, the state must *be* the accepted child. `check_contract=True` on the
 sampler checks the structure of every result while you develop a rule, and
 `check_exactness` tests the law with a KS test. The same rule runs in the
 single-trajectory sampler and in `BatchedSpeculativeSampler`.
+
+## Citation
+
+If you use this code, please cite our ICLR 2027 paper:
+
+```bibtex
+@inproceedings{bullo2027accelerating,
+  title     = {Accelerating Diffusion Sampling via Speculative Draft Trees},
+  author    = {Bullo, Marcello and Liu, Yanxiao and G{\"u}ner, {\"O}yk{\"u} S{\i}la and Mukherjee, Arpan and G{\"u}nd{\"u}z, Deniz},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year      = {2027},
+  note      = {To appear. arXiv:2609.17691},
+  url       = {https://arxiv.org/abs/2609.17691}
+}
+@inproceedings{bullo2027rankaware,
+  title     = {Rank-Aware Speculative Sampling for Diffusion Draft Trees},
+  author    = {Bullo, Marcello and Liu, Yanxiao and G{\"u}ner, {\"O}yk{\"u} S{\i}la and Mukherjee, Arpan and G{\"u}nd{\"u}z, Deniz},
+  booktitle = {The Fifteenth International Conference on Learning Representations},
+  year      = {2027},
+  url       = {https://openreview.net/forum?id=hQhAZ6H4Vc}
+}
+```
