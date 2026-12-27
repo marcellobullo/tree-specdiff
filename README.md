@@ -5,15 +5,17 @@
 [![Google Scholar](https://img.shields.io/badge/Arpan_Mukherjee-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=jAS9pzQAAAAJ&hl=it&oi=sra)
 [![Google Scholar](https://img.shields.io/badge/Deniz_Gündüz-4285F4?style=flat&logo=googlescholar&logoColor=white)](https://scholar.google.com/citations?user=MbmKROkAAAAJ&hl=it&oi=ao)
 
+- 📄**Accelerating Diffusion Sampling via Speculative Draft Trees**
+[![arXiv](https://img.shields.io/badge/arXiv-2609.17691-B31B1B?style=flat&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2609.17691)
+
+- 📄**Rank-Aware Speculative Sampling for Diffusion Draft Trees**
+[![arXiv](https://img.shields.io/badge/arXiv-2610.02251-B31B1B?style=flat&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2610.02251)
+
 <p align="center">
   <img src="assets/tree-specdiff-banner.png" alt="One speculative round: drafting, one batched target call, verification" width="100%">
 </p>
 
-**Accelerating Diffusion Sampling via Speculative Draft Trees**
-[![arXiv](https://img.shields.io/badge/arXiv-2609.17691-B31B1B?style=flat&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2609.17691)
 
-**Rank-Aware Speculative Sampling for Diffusion Draft Trees**
-[![arXiv](https://img.shields.io/badge/arXiv-2610.02251-B31B1B?style=flat&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2610.02251)
 
 This repository holds the code of two papers:
 
