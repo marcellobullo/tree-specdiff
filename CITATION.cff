@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite our ICLR 2027 paper."
+title: "Speculative Diffusion Sampling over Draft Trees"
+type: software
+license: MIT
+repository-code: "https://github.com/marcellobullo/tree-specdiff"
+authors:
+  - given-names: Marcello
+    family-names: Bullo
+  - given-names: Yanxiao
+    family-names: Liu
+  - given-names: Öykü Sıla
+    family-names: Güner
+  - given-names: Arpan
+    family-names: Mukherjee
+  - given-names: Deniz
+    family-names: Gündüz
+preferred-citation:
+  type: conference-paper
+  title: "Rank-Aware Speculative Sampling for Diffusion Draft Trees"
+  authors:
+    - given-names: Marcello
+      family-names: Bullo
+    - given-names: Yanxiao
+      family-names: Liu
+    - given-names: Öykü Sıla
+      family-names: Güner
+    - given-names: Arpan
+      family-names: Mukherjee
+    - given-names: Deniz
+      family-names: Gündüz
+  collection-title: "The Fifteenth International Conference on Learning Representations (ICLR)"
+  conference:
+    name: "The Fifteenth International Conference on Learning Representations (ICLR)"
+  year: 2027
+  url: "https://openreview.net/forum?id=hQhAZ6H4Vc"
